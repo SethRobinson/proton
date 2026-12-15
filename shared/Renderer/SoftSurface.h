@@ -271,6 +271,7 @@ private:
 	bool LoadBMPTexture(uint8 *pMem);
 	bool LoadBMPTextureCheckerBoardFix(uint8 *pMem);
 	void Decode32BitBMPPixels(const uint8 *pMem, const uint8 *pPixelData, int totalPitch, glColorBytes *pImg);
+	void Decode16BitBMPPixels(const uint8 *pMem, const uint8 *pPixelData, int totalPitch, glColorBytes *pImg);
 #ifdef RT_PNG_SUPPORT
 	bool LoadPNGTexture(uint8 *pMem, int inputSize, bool bApplyCheckerBoardFix);
 	void LoadPaletteDataFromPNG(png_structp png_ptr, png_infop info_ptr);

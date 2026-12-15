@@ -62,8 +62,14 @@ Last updated: Aug 2026.
   BI_BITFIELDS masks are honored (a 40-byte header carries no alpha mask),
   BI_RGB's 4th byte is still read as alpha for old content, and an image
   whose alpha is all zero (MS Paint/XRGB) loads opaque instead of
-  invisible. 16-bit BITFIELDS is still read as 555, and top-down
-  (negative height) BMPs are not supported.
+  invisible. 16-bit pixels go through `Decode16BitBMPPixels`: BI_RGB is
+  X1R5G5B5, BI_BITFIELDS masks are honored (R5G6B5, A4R4G4B4...), and
+  color channels widen by shifting (31 becomes 248, as the loaders always
+  did; alpha is scaled). Top-down (negative height) files get a bottom-up
+  copy of their rows from `ReadBMPHeightAndRows` before either loader reads
+  them; a compressed top-down file is refused (the format forbids it).
+  1-bit images still read their bits LSB-first, mirroring each 8-pixel
+  group, and 4-bit images aren't decoded.
 - **`GameTimer`** (`shared/Manager/GameTimer.h/.cpp`): use
   `GetTick()`/`GetDeltaTick()`, never raw `GetSystemTimeTick()` (no common
   epoch across platforms and it rolls over ~49 days; see the timing gotchas

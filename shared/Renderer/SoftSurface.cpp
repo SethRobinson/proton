@@ -320,6 +320,101 @@ void SoftSurface::Decode32BitBMPPixels(const uint8 *pMem, const uint8 *pPixelDat
 	}
 }
 
+//A 16 bit color channel widened to 8 bits by shifting it up (5 bits of 31 become 248), which is what the loaders have
+//always done for 16 bit BMPs.  Alpha isn't widened this way (1 bit of alpha would come out 128), it uses Extract.
+static uint8 Widen16BitBMPChannel(const BMPChannelMask &channel, uint32 pixel)
+{
+	if (!channel.m_max) return 0;
+	uint32 v = (pixel & channel.m_mask) >> channel.m_shift;
+	int bits = 0;
+	while ((channel.m_max >> bits) && bits < 32) bits++;
+	if (bits >= 8) return uint8(v >> (bits - 8));
+	return uint8(v << (8 - bits));
+}
+
+//Converts a bottom-up 16 bit BMP's pixels to RGBA.  pMem is the start of the file.  BI_RGB files are X1R5G5B5, and
+//BI_BITFIELDS files say where each channel is: R5G6B5 is the usual one (GIMP, Photoshop), a V4/V5 header can add an
+//alpha mask (A1R5G5B5, A4R4G4B4).  Like the 32 bit case, an alpha channel that's 0 everywhere is ignored.
+void SoftSurface::Decode16BitBMPPixels(const uint8 *pMem, const uint8 *pPixelData, int totalPitch, glColorBytes *pImg)
+{
+	const uint8 *pHeader = &pMem[14];
+	uint32 headerSize = ReadLittleEndian32(pHeader);
+	uint32 compression = ReadLittleEndian32(pHeader + 16);
+
+	uint32 redMask = 0x7C00, greenMask = 0x03E0, blueMask = 0x001F, alphaMask = 0;
+	if (compression == BMP_COMPRESSION_BITFIELDS)
+	{
+		redMask = ReadLittleEndian32(pHeader + 40) & 0xFFFF;
+		greenMask = ReadLittleEndian32(pHeader + 44) & 0xFFFF;
+		blueMask = ReadLittleEndian32(pHeader + 48) & 0xFFFF;
+		alphaMask = headerSize >= 56 ? ReadLittleEndian32(pHeader + 52) & 0xFFFF : 0;
+	}
+
+	const BMPChannelMask red(redMask), green(greenMask), blue(blueMask);
+	BMPChannelMask alpha(alphaMask);
+
+	if (alphaMask)
+	{
+		bool bHasAlpha = false;
+		for (int y = 0; y < m_height && !bHasAlpha; y++)
+		{
+			for (int x = 0; x < m_width; x++)
+			{
+				const uint8 *p = &pPixelData[y * totalPitch + x * 2];
+				if ((uint32(p[0]) | (uint32(p[1]) << 8)) & alphaMask)
+				{
+					bHasAlpha = true;
+					break;
+				}
+			}
+		}
+		if (!bHasAlpha) alpha = BMPChannelMask(0);
+	}
+
+	for (int y = 0; y < m_height; y++)
+	{
+		for (int x = 0; x < m_width; x++)
+		{
+			const uint8 *p = &pPixelData[(m_height - y - 1) * totalPitch + x * 2];
+			uint32 pixel = uint32(p[0]) | (uint32(p[1]) << 8);
+			uint8 a = alpha.m_mask ? alpha.Extract(pixel) : 255;
+			pImg[y * m_width + x] = GetFinalRGBAColorWithColorKey(glColorBytes(Widen16BitBMPChannel(red, pixel),
+				Widen16BitBMPChannel(green, pixel), Widen16BitBMPChannel(blue, pixel), a));
+		}
+	}
+}
+
+//BMP rows are normally stored bottom-up.  A negative height means the file stores them top-down, which is what many
+//newer tools write.  The loaders read bottom-up rows, so ReadBMPHeightAndRows gives them a bottom-up copy of a
+//top-down file's rows (kept alive in rowCopy) and a positive height.  Returns false for an image it can't load
+//(a zero size, or a compressed one stored top-down, which the format doesn't allow).
+static bool ReadBMPHeightAndRows(const BMPImageHeader &info, uint8 *&pPixelData, int &height, std::vector<uint8> &rowCopy)
+{
+	int fileHeight = int(info.Height);
+	if (fileHeight >= 0)
+	{
+		height = fileHeight;
+		return true;
+	}
+	if (info.Height == 0x80000000u) return false; //can't be negated
+
+	if (info.Compression != BMP_COMPRESSION_NONE && info.Compression != BMP_COMPRESSION_BITFIELDS)
+	{
+		LogError("A compressed BMP can't be stored top-down");
+		return false;
+	}
+
+	height = -fileHeight;
+	size_t rowBytes = ((size_t(info.Width) * info.BitCount + 31) / 32) * 4;
+	rowCopy.resize(rowBytes * height);
+	for (int y = 0; y < height; y++)
+	{
+		memcpy(&rowCopy[(height - y - 1) * rowBytes], &pPixelData[y * rowBytes], rowBytes);
+	}
+	if (!rowCopy.empty()) pPixelData = &rowCopy[0];
+	return true;
+}
+
 //Special version that can modified checkerboard patterns to 32 bit shadows instead.  Changes by Dan Walma released under CC0 ( http://www.dinknetwork.com/forum.cgi?MID=200849#200860 )
 
 bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
@@ -340,10 +435,12 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 	memcpy(&offsetToImageData, &pMem[10], 2);
 	uint8 *pPixelData = &pMem[offsetToImageData];
 
-	m_width = bmpImageInfoCopy.Width;
-	m_height = bmpImageInfoCopy.Height;
+	std::vector<uint8> bottomUpRows; //only used by a top-down file
+	int height = 0;
+	if (!ReadBMPHeightAndRows(bmpImageInfoCopy, pPixelData, height, bottomUpRows)) return false;
+
 	m_originalWidth = m_width = bmpImageInfoCopy.Width;
-	m_originalHeight = m_height = bmpImageInfoCopy.Height;
+	m_originalHeight = m_height = height;
 
 	uint16 bitCount;
 	bitCount = bmpImageInfoCopy.BitCount;
@@ -403,8 +500,8 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 		break;
 
 	case BMP_COMPRESSION_BITFIELDS:
-		//32 bit with channel masks is what GIMP/Photoshop export, Decode32BitBMPPixels handles it.  16 bit masks aren't decoded here.
-		if (srcBytesPerPixel != 4)
+		//channel masks, what GIMP/Photoshop export: Decode16BitBMPPixels and Decode32BitBMPPixels handle them
+		if (srcBytesPerPixel != 2 && srcBytesPerPixel != 4)
 		{
 			LogError("Don't handle %d bit bitfield bitmaps yet", bmpImageInfoCopy.BitCount);
 			assert(0);
@@ -430,12 +527,6 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 
 	m_pPixels = new uint8[dataSize*m_bytesPerPixel];
 	if (!m_pPixels) return false;
-	if (m_height < 0)
-	{
-		LogError("BMP loader does not support top-down bitmaps yet");
-		SAFE_DELETE_ARRAY(m_pPixels);
-		return false;
-	}
 
 	if (srcBytesPerPixel == 0)
 	{
@@ -461,7 +552,7 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 
 		glColorBytes *pImg = (glColorBytes*)m_pPixels;
 
-		int srcUsedPitch = m_width / 8;
+		int srcUsedPitch = (m_width + 7) / 8; //a partly used last byte still counts
 		int srcPitchOffset = 0;
 		while ((srcUsedPitch + srcPitchOffset) % 4) { srcPitchOffset++; } //what's needed to pad it to a 32 byte boundry
 		int totalPitch = srcUsedPitch + srcPitchOffset;
@@ -570,24 +661,7 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 		while ((srcUsedPitch + srcPitchOffset) % 4) { srcPitchOffset++; } //what's needed to pad it to a 32 bit boundry
 		int totalPitch = srcUsedPitch + srcPitchOffset;
 
-		for (int y = 0; y < m_height; y++)
-		{
-			for (int x = 0; x < m_width; x++)
-			{
-				uint8 *pByte = &pPixelData[(m_height - y - 1)*totalPitch + x * 2];
-
-				uint16 color = *(uint16*)pByte;
-				uint8 red = (color >> 10) & 31;
-				uint8 green = (color >> 5) & 31;
-				uint8 blue = (color) & 31;
-
-				red <<= 3;
-				green <<= 3;
-				blue <<= 3;
-
-				pImg[y*m_width + x] = GetFinalRGBAColorWithColorKey(glColorBytes(red, green, blue, 255));
-			}
-		}
+		Decode16BitBMPPixels(pMem, pPixelData, totalPitch, pImg);
 
 		ConvertCheckboardToAlpha(pImg);
 
@@ -1077,8 +1151,12 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 	memcpy(&offsetToImageData, &pMem[10], 2);
 	uint8 *pPixelData = &pMem[offsetToImageData];
 
+	std::vector<uint8> bottomUpRows; //only used by a top-down file
+	int height = 0;
+	if (!ReadBMPHeightAndRows(bmpImageInfoCopy, pPixelData, height, bottomUpRows)) return false;
+
 	m_originalWidth = m_width = bmpImageInfoCopy.Width;
-	m_originalHeight = m_height =  bmpImageInfoCopy.Height;
+	m_originalHeight = m_height = height;
 
 	uint16 bitCount;
 	bitCount = bmpImageInfoCopy.BitCount;
@@ -1136,7 +1214,13 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 	case BMP_COMPRESSION_RLE8:
 		break;
 	case BMP_COMPRESSION_BITFIELDS:
-		//32 bit ones are decoded through their masks by Decode32BitBMPPixels.  16 bit ones are still read as 555.
+		//channel masks, what GIMP/Photoshop export: Decode16BitBMPPixels and Decode32BitBMPPixels handle them
+		if (srcBytesPerPixel != 2 && srcBytesPerPixel != 4)
+		{
+			LogError("Don't handle %d bit bitfield bitmaps yet", bmpImageInfoCopy.BitCount);
+			assert(0);
+			return false;
+		}
 		break;
 
 	default:
@@ -1156,12 +1240,6 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 	assert(!m_pPixels);
 	m_pPixels = new uint8[dataSize*m_bytesPerPixel];
 	if (!m_pPixels) return false;
-	if (m_height < 0)
-	{
-		LogError("BMP loader does not support top-down bitmaps yet");
-		SAFE_DELETE_ARRAY(m_pPixels);
-		return false;
-	}
 
 	if (srcBytesPerPixel == 0)
 	{
@@ -1186,7 +1264,7 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 
 		glColorBytes *pImg = (glColorBytes*)m_pPixels;
 
-		int srcUsedPitch = m_width /8;
+		int srcUsedPitch = (m_width + 7) / 8; //a partly used last byte still counts
 		int srcPitchOffset = 0;
 		while ((srcUsedPitch+srcPitchOffset)%4) {srcPitchOffset++;} //what's needed to pad it to a 32 byte boundry
 		int totalPitch = srcUsedPitch+srcPitchOffset;
@@ -1259,25 +1337,7 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 		while ((srcUsedPitch+srcPitchOffset)%4) {srcPitchOffset++;} //what's needed to pad it to a 32 byte boundry
 		int totalPitch = srcUsedPitch+srcPitchOffset;
 
-		for (int y=0; y < m_height; y++)
-		{
-			for (int x=0; x < m_width; x++)
-			{
-				uint8 *pByte = &pPixelData[(m_height-y-1)*totalPitch+x*2];
-
-				uint16 color = *(uint16*)pByte;
-				uint8 red = ( color >> 10 ) & 31;
-				uint8 green = ( color >> 5 ) & 31;
-				uint8 blue = ( color ) & 31;
-
-				red <<= 3;
-				green <<= 3;
-				blue <<= 3;
-
-				pImg[y*m_width+x] = GetFinalRGBAColorWithColorKey(glColorBytes(red, green, blue, 255));
-				
-			}
-		}
+		Decode16BitBMPPixels(pMem, pPixelData, totalPitch, pImg);
 
 		if (GetAutoPremultiplyAlpha() && !GetHasPremultipliedAlpha())
 		{
