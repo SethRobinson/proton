@@ -84,7 +84,11 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   projects build without clang modules, so the framework import alone
   doesn't link it; the file asks the linker itself with
   `__asm__(".linker_option ...")`, so no app project needed changing.
-  Xcode 27 also wants an iOS deployment target of at least 15.0.
+  Xcode 27 also wants an iOS deployment target of at least 15.0 (xcodebuild
+  fails outright below it). RTBareBones and RTShader, the harness's iOS
+  apps, are at 15.0 since December 2026 and `-Target ios` passes again;
+  RTSimpleApp's and RTLooneyLadders' iOS projects are still at 12.0 and
+  won't build under Xcode 27 until bumped.
 - iOS `LogMsg` used to hand the formatted text to `printf` as the format,
   so a `%n` in logged data (DinkC `debug()` text in RTDink) aborted the app.
   macOS `LogMsg` reused its `va_list` after `NSLogv` consumed it (garbage
