@@ -363,11 +363,18 @@ void BaseApp::ProcessAutoScreenshot()
 	if (m_gameTimer.GetTick() < m_autoScreenshotAtMS) return;
 
 #ifndef _CONSOLE
-	//SoftSurface::BlitFromScreenFixed doesn't exist in console builds
+	//no GL in console builds.  Read the whole GL framebuffer, not GetScreenSizeX/Y(): an app that
+	//uses SetupFakePrimaryScreenSize gets its virtual size there, and capturing that used to write
+	//just the bottom-left corner of a bigger window (RTSimpleApp's 480x320 of a 1024x768 window).
+	//glReadPixels' bottom-up rows are what WriteBMPOut expects, so no flip is needed.
 	SoftSurface s;
-	if (s.Init(GetScreenSizeX(), GetScreenSizeY(), SoftSurface::SURFACE_RGBA))
+	const int captureX = GetPrimaryGLX();
+	const int captureY = GetPrimaryGLY();
+	if (captureX > 0 && captureY > 0 && s.Init(captureX, captureY, SoftSurface::SURFACE_RGBA))
 	{
-		s.BlitFromScreenFixed(0, 0, 0, 0, GetScreenSizeX(), GetScreenSizeY());
+		glReadPixels(0, 0, captureX, captureY, GL_RGBA, GL_UNSIGNED_BYTE, s.GetPixelData());
+		CHECK_GL_ERROR();
+		s.SetUsesAlpha(false);
 		s.WriteBMPOut(m_autoScreenshotFile);
 		LogMsg("Wrote autoscreenshot to %s at tick %u", m_autoScreenshotFile.c_str(), m_gameTimer.GetTick());
 

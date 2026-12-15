@@ -296,7 +296,12 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   (locked 16ms timestep via `GameTimer::SetLockedTimestepMS`, timeline zeroed,
   fixed rand seed), making captures pixel-exact across runs. On Windows the
   parm implies run-in-background so it works without focus. Paths must not
-  contain spaces.
+  contain spaces. The capture is the whole GL framebuffer
+  (`GetPrimaryGLX/Y`). Before December 2026 it was `GetScreenSizeX/Y`, which
+  is the virtual size for apps using `SetupFakePrimaryScreenSize`, so those
+  apps got only the bottom-left corner of the window (RTSimpleApp: 480x320 of
+  1024x768). Goldens recorded before then for such apps need re-recording.
+  The harness launches Windows apps with `-nofocus`.
 - Goldens are GPU/driver specific and NOT tracked in git (tests/goldens/ is
   ignored); record a fresh set with `-Mode golden` on the current renderer
   before starting renderer work on any machine.

@@ -9,8 +9,10 @@
 # (@(x,y,w,h) rects painted magenta before compare) remain supported for any
 # future wall-clock-dependent content. ChannelTol = per-channel difference that
 # still counts as "same pixel"; MaxDiffPct = % of pixels allowed to differ
-# (default 0.5). RTDink expects a previous save to exist (it captures the
-# "Continue your last session?" prompt).
+# (default 0.5). RTDink's capture depends on the player state in RTDink\bin
+# (a saved session puts a "Continue your last session?" prompt over the menu)
+# and on the window size saved in its save.dat; re-record its golden after
+# either changes.
 #
 # Exe paths are relative to the repo root. Per Seth: only apps tracked in the
 # proton repo plus RTDink, RTDScroll, and RTMindWall may be used for testing.

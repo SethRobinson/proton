@@ -538,7 +538,8 @@ foreach ($entry in $scenarios.Apps)
         }
         else
         {
-            $appArgs = @('-autoscreenshot', $bmpPath, [string]$entry.SettleMs, '-autoquit')
+            #-nofocus: never take the foreground from whoever is using the PC (the capture reads the GL framebuffer, so the window's place doesn't matter)
+            $appArgs = @('-nofocus', '-autoscreenshot', $bmpPath, [string]$entry.SettleMs, '-autoquit')
             if ($LegacyPipe) { $appArgs = @('-fixedpipeline') + $appArgs }
             if ($extra) { $appArgs = ($extra -split ' ') + $appArgs }
             $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList $appArgs

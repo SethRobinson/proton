@@ -13,7 +13,10 @@ identical pixels.
 The support lives in `BaseApp::ProcessAutoScreenshot()` (shared/BaseApp.cpp)
 and is compiled into every Proton app, completely inert unless the parm is
 passed: once the app's own timer passes `delayMS` it writes its framebuffer
-(`glReadPixels` via `SoftSurface::BlitFromScreenFixed`) to the BMP and quits.
+(a `glReadPixels` of the whole GL framebuffer, `GetPrimaryGLX/Y`, so apps
+that use `SetupFakePrimaryScreenSize` are captured at their real window size)
+to the BMP and quits. Windows apps are launched with `-nofocus`, so a run
+never takes the foreground from someone using the PC.
 
 `-autoscreenshot` also switches the engine to a deterministic mode: the game
 timer runs on a locked 16ms timestep with its timeline zeroed at Init (see
