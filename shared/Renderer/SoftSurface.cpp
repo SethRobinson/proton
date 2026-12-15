@@ -238,6 +238,88 @@ void SoftSurface::CheckDinkColorKey()
 	}
 
 }
+
+static uint32 ReadLittleEndian32(const uint8 *p)
+{
+	return uint32(p[0]) | (uint32(p[1]) << 8) | (uint32(p[2]) << 16) | (uint32(p[3]) << 24);
+}
+
+//Where one color channel lives inside a 32 bit BMP pixel, from its BI_BITFIELDS mask
+struct BMPChannelMask
+{
+	BMPChannelMask(uint32 mask) : m_mask(mask), m_shift(0), m_max(0)
+	{
+		if (!m_mask) return;
+		while (!((m_mask >> m_shift) & 1)) m_shift++;
+		m_max = m_mask >> m_shift;
+	}
+
+	//returns the channel scaled to 0-255
+	uint8 Extract(uint32 pixel) const
+	{
+		if (!m_max) return 0;
+		uint32 v = (pixel & m_mask) >> m_shift;
+		if (m_max == 255) return uint8(v);
+		return uint8((uint64(v) * 255 + m_max / 2) / m_max);
+	}
+
+	uint32 m_mask;
+	int m_shift;
+	uint32 m_max;
+};
+
+//Converts a bottom-up 32 bit BMP's pixels to RGBA.  pMem is the start of the file.  BI_RGB files are BGRA, and BI_BITFIELDS
+//files say where each channel is: GIMP and Photoshop write ARGB/XRGB masks in a V4/V5 header, a 40 byte header with
+//BI_BITFIELDS has only three masks (no alpha).  The fourth byte of a BI_RGB pixel is officially unused, but many tools
+//(and old Dink content) put alpha there, so it's still used as alpha... unless every pixel's alpha is 0, which is what
+//MS Paint and other XRGB writers produce, and which would otherwise load as a completely invisible image.
+void SoftSurface::Decode32BitBMPPixels(const uint8 *pMem, const uint8 *pPixelData, int totalPitch, glColorBytes *pImg)
+{
+	const uint8 *pHeader = &pMem[14];
+	uint32 headerSize = ReadLittleEndian32(pHeader);
+	uint32 compression = ReadLittleEndian32(pHeader + 16);
+
+	uint32 redMask = 0x00FF0000, greenMask = 0x0000FF00, blueMask = 0x000000FF, alphaMask = 0xFF000000;
+	if (compression == BMP_COMPRESSION_BITFIELDS)
+	{
+		//the three color masks are at the same spot for a 40 byte header (they follow it) and for V2-V5 headers (part of it)
+		redMask = ReadLittleEndian32(pHeader + 40);
+		greenMask = ReadLittleEndian32(pHeader + 44);
+		blueMask = ReadLittleEndian32(pHeader + 48);
+		alphaMask = headerSize >= 56 ? ReadLittleEndian32(pHeader + 52) : 0;
+	}
+
+	const BMPChannelMask red(redMask), green(greenMask), blue(blueMask);
+	BMPChannelMask alpha(alphaMask);
+
+	if (alphaMask)
+	{
+		bool bHasAlpha = false;
+		for (int y = 0; y < m_height && !bHasAlpha; y++)
+		{
+			for (int x = 0; x < m_width; x++)
+			{
+				if (ReadLittleEndian32(&pPixelData[y * totalPitch + x * 4]) & alphaMask)
+				{
+					bHasAlpha = true;
+					break;
+				}
+			}
+		}
+		if (!bHasAlpha) alpha = BMPChannelMask(0); //all zero, so it's really XRGB
+	}
+
+	for (int y = 0; y < m_height; y++)
+	{
+		for (int x = 0; x < m_width; x++)
+		{
+			uint32 pixel = ReadLittleEndian32(&pPixelData[(m_height - y - 1) * totalPitch + x * 4]);
+			uint8 a = alpha.m_mask ? alpha.Extract(pixel) : 255;
+			pImg[y * m_width + x] = GetFinalRGBAColorWithColorKey(glColorBytes(red.Extract(pixel), green.Extract(pixel), blue.Extract(pixel), a));
+		}
+	}
+}
+
 //Special version that can modified checkerboard patterns to 32 bit shadows instead.  Changes by Dan Walma released under CC0 ( http://www.dinknetwork.com/forum.cgi?MID=200849#200860 )
 
 bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
@@ -318,6 +400,16 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 		break;
 
 	case BMP_COMPRESSION_RLE8:
+		break;
+
+	case BMP_COMPRESSION_BITFIELDS:
+		//32 bit with channel masks is what GIMP/Photoshop export, Decode32BitBMPPixels handles it.  16 bit masks aren't decoded here.
+		if (srcBytesPerPixel != 4)
+		{
+			LogError("Don't handle %d bit bitfield bitmaps yet", bmpImageInfoCopy.BitCount);
+			assert(0);
+			return false;
+		}
 		break;
 
 	default:
@@ -547,19 +639,8 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 #endif
 		glColorBytes *pImg = (glColorBytes*)m_pPixels;
 
-		int srcUsedPitch = m_width * srcBytesPerPixel;
-		int srcPitchOffset = 0;
-		while ((srcUsedPitch + srcPitchOffset) % 4) { srcPitchOffset++; } //what's needed to pad it to a 32 byte boundry
-		int totalPitch = srcUsedPitch + srcPitchOffset;
-
-		for (int y = 0; y < m_height; y++)
-		{
-			for (int x = 0; x < m_width; x++)
-			{
-				uint8 *pSrc = &pPixelData[(m_height - y - 1)*totalPitch + x * 4];
-				pImg[y*m_width + x] = GetFinalRGBAColorWithColorKey(glColorBytes(pSrc[2], pSrc[1], pSrc[0], pSrc[3]));
-			}
-		}
+		int totalPitch = m_width * srcBytesPerPixel; //32 bit rows never need padding
+		Decode32BitBMPPixels(pMem, pPixelData, totalPitch, pImg);
 
 		ConvertCheckboardToAlpha(pImg);
 
@@ -980,9 +1061,7 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 {
 
 	BMPImageHeader *pBmpImageInfo = (BMPImageHeader*)&pMem[14];
-	
-	BMPImageHeaderWithBitfields *pBmpImageInfoWithBitfields = (BMPImageHeaderWithBitfields*)&pMem[14];
-	
+
 	//get around alignment issues
 	BMPImageHeader bmpImageInfoCopy;
 	memcpy(&bmpImageInfoCopy, &pMem[14], sizeof(BMPImageHeader) );
@@ -1057,13 +1136,7 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 	case BMP_COMPRESSION_RLE8:
 		break;
 	case BMP_COMPRESSION_BITFIELDS:
-	{
-		LogMsg("Bitmap mask: %u (%04x), %u (%04x), %u (%04x), %u (%04x)", pBmpImageInfoWithBitfields->RedMask, pBmpImageInfoWithBitfields->RedMask,
-			pBmpImageInfoWithBitfields->GreenMask, pBmpImageInfoWithBitfields->GreenMask, 
-			pBmpImageInfoWithBitfields->BlueMask, pBmpImageInfoWithBitfields->BlueMask, 
-			pBmpImageInfoWithBitfields->AlphaMask, pBmpImageInfoWithBitfields->AlphaMask);
-		
-	}
+		//32 bit ones are decoded through their masks by Decode32BitBMPPixels.  16 bit ones are still read as 555.
 		break;
 
 	default:
@@ -1252,38 +1325,8 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 #endif
 		glColorBytes *pImg = (glColorBytes*)m_pPixels;
 
-		int srcUsedPitch = m_width * srcBytesPerPixel;
-		int srcPitchOffset = 0;
-		while ((srcUsedPitch+srcPitchOffset)%4) {srcPitchOffset++;} //what's needed to pad it to a 32 byte boundry
-		int totalPitch = srcUsedPitch+srcPitchOffset;
-
-		if (bmpImageInfoCopy.Compression == BMP_COMPRESSION_BITFIELDS && pBmpImageInfoWithBitfields->RedMask == 4278190080)
-		{
-			//ok, I found a weird bitmap that wasn't in the normal format.  If the green is here, I'm assuming it's that kind and
-			//doing it this way.  Should probably handle ANY bitfield format, but there are actually not that many in use so ..
-			//close enough.  If your colors are wrong, this is why though
-			for (int y = 0; y < m_height; y++)
-			{
-				for (int x = 0; x < m_width; x++)
-				{
-					uint8* pSrc = &pPixelData[(m_height - y - 1) * totalPitch + x * 4];
-					pImg[y * m_width + x] = GetFinalRGBAColorWithColorKey(glColorBytes(pSrc[3], pSrc[2], pSrc[1], pSrc[0]));
-				}
-			}
-			
-		}
-		else
-		{
-
-			for (int y = 0; y < m_height; y++)
-			{
-				for (int x = 0; x < m_width; x++)
-				{
-					uint8* pSrc = &pPixelData[(m_height - y - 1) * totalPitch + x * 4];
-					pImg[y * m_width + x] = GetFinalRGBAColorWithColorKey(glColorBytes(pSrc[2], pSrc[1], pSrc[0], pSrc[3]));
-				}
-			}
-		}
+		int totalPitch = m_width * srcBytesPerPixel; //32 bit rows never need padding
+		Decode32BitBMPPixels(pMem, pPixelData, totalPitch, pImg);
 
 		if (GetAutoPremultiplyAlpha() && !GetHasPremultipliedAlpha())
 		{

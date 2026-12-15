@@ -55,7 +55,15 @@ Last updated: Aug 2026.
   `Surface` (`shared/Renderer/Surface.h`) is a GPU texture (also render
   targets via `InitRenderTarget`); `SoftSurface`
   (`shared/Renderer/SoftSurface.h`) is a CPU-side bitmap with format
-  conversion and screen grabs.
+  conversion and screen grabs. It has TWO BMP loaders, `LoadBMPTexture`
+  and `LoadBMPTextureCheckerBoardFix` (RTDink's default, chosen by
+  `LoadFileFromMemory`'s checkerboard flag); fix BMP bugs in both. 32-bit
+  pixels go through `Decode32BitBMPPixels` (Dec 2026, RTDink issue #12):
+  BI_BITFIELDS masks are honored (a 40-byte header carries no alpha mask),
+  BI_RGB's 4th byte is still read as alpha for old content, and an image
+  whose alpha is all zero (MS Paint/XRGB) loads opaque instead of
+  invisible. 16-bit BITFIELDS is still read as 555, and top-down
+  (negative height) BMPs are not supported.
 - **`GameTimer`** (`shared/Manager/GameTimer.h/.cpp`): use
   `GetTick()`/`GetDeltaTick()`, never raw `GetSystemTimeTick()` (no common
   epoch across platforms and it rolls over ~49 days; see the timing gotchas
