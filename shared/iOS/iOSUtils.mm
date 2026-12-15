@@ -44,7 +44,7 @@ void LogMsg(const char *lpFormat, ...)
 	memset ( (void*)buffer, 0, logSize );
 	vsnprintf( buffer, logSize,  lpFormat, argPtr );
 	
-    printf(buffer);
+    printf("%s", buffer); //the text is data, never a format string
     printf("\n");
     
 	if (IsBaseAppInitted())

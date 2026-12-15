@@ -30,7 +30,10 @@ void LogMsg(const char *lpFormat, ...)
 	
 	std::va_list argPtr ;
 	va_start( argPtr, lpFormat ) ;
-	NSLogv([NSString stringWithCString:lpFormat encoding:NSUTF8StringEncoding], argPtr) ;
+	std::va_list argCopy; //NSLogv consumes argPtr, and the buffer below needs the arguments too
+	va_copy(argCopy, argPtr);
+	NSLogv([NSString stringWithCString:lpFormat encoding:NSUTF8StringEncoding], argCopy) ;
+	va_end(argCopy);
 	
 	const int logSize = 4096;
 	char buffer[logSize];

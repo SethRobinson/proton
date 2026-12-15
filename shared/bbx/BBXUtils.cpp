@@ -53,7 +53,7 @@ void LogMsg ( const char* traceStr, ... )
 	va_start ( argsVA, traceStr );
 	vsnprintf( buffer, logSize, traceStr, argsVA );
 	va_end( argsVA );
-	printf(buffer);
+	printf("%s", buffer);
 	printf("\n");
 	fflush(stdout);
 }

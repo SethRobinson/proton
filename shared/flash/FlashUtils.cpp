@@ -31,7 +31,7 @@ void LogMsg ( const char* traceStr, ... )
 	
 	//Flash will show these in trace automatically, unless the special flash Console.as used in the RTConsole is used
 #ifdef _CONSOLE
-	printf(buffer);
+	printf("%s", buffer);
 	printf("\n");
 #endif
 	
@@ -60,7 +60,7 @@ void LogError ( const char* traceStr, ... )
 	//Flash will show these in trace automatically, unless the special flash Console.as used in the RTConsole is used
 #ifdef _CONSOLE
 	printf("ERROR: ");
-	printf(buffer);
+	printf("%s", buffer);
 	printf("\n");
 #endif
 

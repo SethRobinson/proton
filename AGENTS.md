@@ -77,6 +77,19 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
 - Cross-platform testing (OSX via xcodebuild over ssh, Linux via a remote box or WSL) uses whatever machines are described in `agents_local.md` on the current computer. Building OSX demo apps looks like `xcodebuild -project RTLooneyLadders/OSX/RTLooneyLadders.xcodeproj -target RTLooneyLadders -configuration Debug build` from the repo root.
 - To test on a remote machine without disturbing a real checkout there, tar the git-tracked files over and build in a scratch dir (e.g. `~/proton_warncheck`).
 
+## iOS build notes
+
+- Xcode 27's iOS SDK removed `UIAccelerometer` (December 2026): the shared
+  delegate (`shared/iOS/app/MyAppDelegate.mm`) uses CoreMotion now. The app
+  projects build without clang modules, so the framework import alone
+  doesn't link it; the file asks the linker itself with
+  `__asm__(".linker_option ...")`, so no app project needed changing.
+  Xcode 27 also wants an iOS deployment target of at least 15.0.
+- iOS `LogMsg` used to hand the formatted text to `printf` as the format,
+  so a `%n` in logged data (DinkC `debug()` text in RTDink) aborted the app.
+  macOS `LogMsg` reused its `va_list` after `NSLogv` consumed it (garbage
+  console lines on x86_64); it uses `va_copy` now. Log text is data: never
+  pass it as a format.
 ## Linux build notes
 
 - RTPack's linux CMake only enables the Raspberry Pi GLES path when `/opt/vc/include/bcm_host.h` exists (fixed Aug 2026; it used to force it on and fail linking `-lbcm_host` on PCs).

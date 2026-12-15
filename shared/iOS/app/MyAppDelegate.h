@@ -14,7 +14,7 @@
 @class InAppPurchaseManager;
 @class EAGLView;
 
-@interface MyAppDelegate : NSObject <UIApplicationDelegate, UITextFieldDelegate, UIAccelerometerDelegate>
+@interface MyAppDelegate : NSObject <UIApplicationDelegate, UITextFieldDelegate>
 {
 	IBOutlet UIWindow *window;
 	IBOutlet EAGLView *glView;
@@ -43,7 +43,6 @@
 - (void) KillTextBox;
 - (void) onOSMessage:(OSMessage *)pMsg;
 - (void) ActivateNetworkConnection;
-- (void)accelerometer:(UIAccelerometer*)accelerometer didAccelerate:(UIAcceleration*)acceleration;
 
 @end
 

@@ -9,6 +9,37 @@
 #import "EAGLView.h"
 #import "InAppPurchaseManager.h"
 #import <GameController/GameController.h>
+#import <CoreMotion/CoreMotion.h>
+
+//UIAccelerometer is gone from the iOS 27 SDK, so the accelerometer goes through CoreMotion.  The app
+//projects build without clang modules, which means the import above doesn't autolink the framework:
+//ask the linker for it here rather than in every app's Xcode project.
+__asm__(".linker_option \"-framework\", \"CoreMotion\"");
+
+static CMMotionManager *g_motionManager = nil; //created on first use, lives for the whole run
+
+static void StopAccelerometer()
+{
+    [g_motionManager stopAccelerometerUpdates]; //messaging nil is fine if it was never started
+}
+
+static void StartAccelerometer(double hz)
+{
+    if (!g_motionManager) g_motionManager = [[CMMotionManager alloc] init];
+    if (!g_motionManager.accelerometerAvailable)
+    {
+        LogMsg("No accelerometer available");
+        return;
+    }
+    [g_motionManager stopAccelerometerUpdates];
+    g_motionManager.accelerometerUpdateInterval = 1.0 / hz;
+    [g_motionManager startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *error)
+    {
+        if (!data) return;
+        //same units (g) and axes as the old UIAccelerometer delegate
+        GetMessageManager()->SendGUI(MESSAGE_TYPE_GUI_ACCELEROMETER, Variant((float)data.acceleration.x, (float)data.acceleration.y, (float)data.acceleration.z));
+    }];
+}
 #ifdef RT_FLURRY_ENABLED
 #import "Flurry.h"
 #endif
@@ -101,9 +132,7 @@
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardWillShow:) name:UIKeyboardWillShowNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardWillHide:) name:UIKeyboardWillHideNotification object:nil];
     
-    //we don't want to waste cycles doing the accelerometer so we half disable it
-    [[UIAccelerometer sharedAccelerometer] setDelegate:nil];
-    [[UIAccelerometer sharedAccelerometer] setUpdateInterval:1.0f];
+    //the accelerometer stays off until the app asks for it (MESSAGE_SET_ACCELEROMETER_UPDATE_HZ)
     
     _textField = NULL;
     m_inputboxMaxLen = 10;
@@ -128,12 +157,6 @@
     [AppsFlyerTracker sharedTracker].appsFlyerDevKey    = @"";
     [AppsFlyerTracker sharedTracker].appleAppID         = @"";
 #endif
-}
-
-- (void)accelerometer:(UIAccelerometer*)accelerometer didAccelerate:(UIAcceleration*)acceleration
-{
-    //LogMsg("%.2f, %.2f, %.2f", acceleration.x, acceleration.y, acceleration.z);
-    GetMessageManager()->SendGUI(MESSAGE_TYPE_GUI_ACCELEROMETER,  Variant(acceleration.x, acceleration.y, acceleration.z));
 }
 
 - (void)OnOpenTextBox: (OSMessage *)pMsg
@@ -287,13 +310,11 @@
             if (pMsg->m_x == 0)
             {
                 //disable it
-                [[UIAccelerometer sharedAccelerometer] setDelegate:nil];
-                [[UIAccelerometer sharedAccelerometer] setUpdateInterval:(1.0)];
+                StopAccelerometer();
             } else
             {
                 LogMsg("Enabling acceler with %.2f", pMsg->m_x);
-                [[UIAccelerometer sharedAccelerometer] setUpdateInterval:(1.0 / pMsg->m_x)];
-                [[UIAccelerometer sharedAccelerometer] setDelegate:self];
+                StartAccelerometer(pMsg->m_x);
                 
             }
             break;
