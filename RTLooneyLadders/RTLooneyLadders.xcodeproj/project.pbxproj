@@ -97,11 +97,6 @@
 		5D8483E30F923D51007338A2 /* Component.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D8483DD0F923D51007338A2 /* Component.cpp */; };
 		5D8483E40F923D51007338A2 /* Entity.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D8483DF0F923D51007338A2 /* Entity.cpp */; };
 		5D8483E50F923D51007338A2 /* OverlayRenderComponent.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D8483E10F923D51007338A2 /* OverlayRenderComponent.cpp */; };
-		5D8486DA0F92409B007338A2 /* connection.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D8486D50F92409B007338A2 /* connection.cpp */; };
-		5D8486DB0F92409B007338A2 /* named_slot_map.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D8486D60F92409B007338A2 /* named_slot_map.cpp */; };
-		5D8486DC0F92409B007338A2 /* signal_base.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D8486D70F92409B007338A2 /* signal_base.cpp */; };
-		5D8486DD0F92409B007338A2 /* slot.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D8486D80F92409B007338A2 /* slot.cpp */; };
-		5D8486DE0F92409B007338A2 /* trackable.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D8486D90F92409B007338A2 /* trackable.cpp */; };
 		5D94C8BD15F0BF1C00AE4F83 /* ControllerTestMenu.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D94C8B915F0BF1C00AE4F83 /* ControllerTestMenu.cpp */; };
 		5D94C8BE15F0BF1C00AE4F83 /* IntroMenu.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D94C8BB15F0BF1C00AE4F83 /* IntroMenu.cpp */; };
 		5D94C8C315F0C01200AE4F83 /* LogDisplayComponent.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5D94C8BF15F0C01200AE4F83 /* LogDisplayComponent.cpp */; };
@@ -334,11 +329,6 @@
 		5D8483E00F923D51007338A2 /* Entity.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Entity.h; path = Entity/Entity.h; sourceTree = "<group>"; };
 		5D8483E10F923D51007338A2 /* OverlayRenderComponent.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = OverlayRenderComponent.cpp; path = Entity/OverlayRenderComponent.cpp; sourceTree = "<group>"; };
 		5D8483E20F923D51007338A2 /* OverlayRenderComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = OverlayRenderComponent.h; path = Entity/OverlayRenderComponent.h; sourceTree = "<group>"; };
-		5D8486D50F92409B007338A2 /* connection.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = connection.cpp; path = util/boost/libs/signals/src/connection.cpp; sourceTree = "<group>"; };
-		5D8486D60F92409B007338A2 /* named_slot_map.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = named_slot_map.cpp; path = util/boost/libs/signals/src/named_slot_map.cpp; sourceTree = "<group>"; };
-		5D8486D70F92409B007338A2 /* signal_base.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = signal_base.cpp; path = util/boost/libs/signals/src/signal_base.cpp; sourceTree = "<group>"; };
-		5D8486D80F92409B007338A2 /* slot.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = slot.cpp; path = util/boost/libs/signals/src/slot.cpp; sourceTree = "<group>"; };
-		5D8486D90F92409B007338A2 /* trackable.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = trackable.cpp; path = util/boost/libs/signals/src/trackable.cpp; sourceTree = "<group>"; };
 		5D94C8B915F0BF1C00AE4F83 /* ControllerTestMenu.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ControllerTestMenu.cpp; path = source/GUI/ControllerTestMenu.cpp; sourceTree = "<group>"; };
 		5D94C8BA15F0BF1C00AE4F83 /* ControllerTestMenu.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ControllerTestMenu.h; path = source/GUI/ControllerTestMenu.h; sourceTree = "<group>"; };
 		5D94C8BB15F0BF1C00AE4F83 /* IntroMenu.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = IntroMenu.cpp; path = source/GUI/IntroMenu.cpp; sourceTree = "<group>"; };
@@ -752,11 +742,6 @@
 		5D8486E00F9240AF007338A2 /* Signals */ = {
 			isa = PBXGroup;
 			children = (
-				5D8486D50F92409B007338A2 /* connection.cpp */,
-				5D8486D60F92409B007338A2 /* named_slot_map.cpp */,
-				5D8486D70F92409B007338A2 /* signal_base.cpp */,
-				5D8486D80F92409B007338A2 /* slot.cpp */,
-				5D8486D90F92409B007338A2 /* trackable.cpp */,
 			);
 			name = Signals;
 			sourceTree = "<group>";
@@ -1019,11 +1004,6 @@
 				5D8483E30F923D51007338A2 /* Component.cpp in Sources */,
 				5D8483E40F923D51007338A2 /* Entity.cpp in Sources */,
 				5D8483E50F923D51007338A2 /* OverlayRenderComponent.cpp in Sources */,
-				5D8486DA0F92409B007338A2 /* connection.cpp in Sources */,
-				5D8486DB0F92409B007338A2 /* named_slot_map.cpp in Sources */,
-				5D8486DC0F92409B007338A2 /* signal_base.cpp in Sources */,
-				5D8486DD0F92409B007338A2 /* slot.cpp in Sources */,
-				5D8486DE0F92409B007338A2 /* trackable.cpp in Sources */,
 				5D7C5EA30F930CB900D81AC8 /* Variant.cpp in Sources */,
 				5DE84C090FB9469A00DDAE64 /* angle.cpp in Sources */,
 				5DE84C0A0FB9469A00DDAE64 /* vec2.cpp in Sources */,
@@ -1198,7 +1178,7 @@
 					"../shared/ClanLib-2.0/Sources",
 					../shared/FliteTTS/include,
 				);
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_NAME = "";
 				PROVISIONING_PROFILE = "";
@@ -1278,7 +1258,7 @@
 					"../shared/ClanLib-2.0/Sources",
 					../shared/FliteTTS/include,
 				);
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "";
 				PROVISIONING_PROFILE = "";
