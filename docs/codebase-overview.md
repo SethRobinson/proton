@@ -69,7 +69,11 @@ Last updated: Aug 2026.
   copy of their rows from `ReadBMPHeightAndRows` before either loader reads
   them; a compressed top-down file is refused (the format forbids it).
   1-bit images still read their bits LSB-first, mirroring each 8-pixel
-  group, and 4-bit images aren't decoded.
+  group, and 4-bit images aren't decoded. Both loaders get the file's
+  layout from `ImageSafety::ReadBMPLayout` (`shared/Renderer/ImageSafety.h`,
+  engine-free), which checks every size and offset in the header against
+  the bytes that are there; `tests/image_safety.cpp` is its test (see the
+  "Image loading" entry in AGENTS.md before changing a loader).
 - **`GameTimer`** (`shared/Manager/GameTimer.h/.cpp`): use
   `GetTick()`/`GetDeltaTick()`, never raw `GetSystemTimeTick()` (no common
   epoch across platforms and it rolls over ~49 days; see the timing gotchas
@@ -82,7 +86,7 @@ Last updated: Aug 2026.
 |---|---|---|
 | `Entity/` | The entity/component system AND all GUI widgets/behaviors (~50 components: buttons, scrolling, text boxes, touch drag, HTTP, tweening) | `Entity.h`, `Component.h`, `EntityUtils.h`, `TemplateComponent.h` (copy-me starter) |
 | `Manager/` | Global managers, accessed via `Get<Name>()` helpers | `MessageManager`, `ResourceManager`, `VariantDB`, `GameTimer`, `Console`; optional: `AdManager`, `IAPManager`, `HueManager`, `MySQLManager`, `OpenCVManager`, `libVLC_RTSP` |
-| `Renderer/` | 2D/3D drawing, shader + fixed-function GL paths | `RenderPipeline.h` (the rt* dispatch layer, see AGENTS.md renderer rule), `ShaderPipeline.h/.cpp`, `GL1ShaderShim.h`, `Surface.h`, `SoftSurface.h`, `RenderBatcher.h`, `SurfaceAnim.h`, `SpriteAnimation.h` |
+| `Renderer/` | 2D/3D drawing, shader + fixed-function GL paths | `RenderPipeline.h` (the rt* dispatch layer, see AGENTS.md renderer rule), `ShaderPipeline.h/.cpp`, `GL1ShaderShim.h`, `Surface.h`, `SoftSurface.h`, `ImageSafety.h` (size checks for the image loaders), `RenderBatcher.h`, `SurfaceAnim.h`, `SpriteAnimation.h` |
 | `Audio/` | Abstract `AudioManager` base + one backend per file | `AudioManager.h`; backends: `AudioManagerSDL`, `AudioManagerOS.mm`, `AudioManagerAndroid`, `AudioManagerFMODStudio`, `AudioManagerAudiere` (a deleted sound is retired and its audiere stream released a second later, never within a poll period of its stop: audiere's poll thread resurrects a dying buffer otherwise, see the header comment) |
 | `Network/` | HTTP and sockets | `NetHTTP.h/.cpp` (+ `NetHTTP_libCURL.cpp`, `html5/NetHTTP_HTML5.cpp`; the socket backend has an opt-in stream mode for SSE, see `docs/ai-llm.md`), `NetHTTPCurl.h/.cpp` (HTTPS through libcurl's multi interface for an app that links libcurl, usable beside the socket NetHTTP; not a backend switch), `NetSocket.h` (+ `HostResolver.h`, the off-thread name cache), `NetUtils.h`, `NetAdapter/`, vendored `enet/` |
 | `AI/` | LLM chat-completion client for OpenAI-compatible servers (whole replies or SSE streaming with the model's reasoning), and a text-to-speech client for form-POST TTS servers (see `docs/ai-llm.md`) | `LLMClient.h/.cpp` (LLMConversation + LLMStreamParser + LLMClient; needs `Network/` + `util/cJSON.c` compiled in), `TTSClient.h/.cpp` (text -> audio file; a request pool with a priority queue; needs `Network/`) |

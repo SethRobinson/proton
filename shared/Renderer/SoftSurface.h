@@ -68,6 +68,8 @@ public:
 	void FillColor(glColorBytes color);
 	uint8 * GetPixelData() {return m_pPixels;}
 	bool LoadFile(string fName, eColorKeyType colorKey = SoftSurface::COLOR_KEY_NONE, bool addBasePath = true, bool bApplyCheckerboardFix = false);
+	//inputSize is the size of pMem.  Always pass it for a file that wasn't built into the app: without it (0) what
+	//the file's header says about its own sizes can't be checked against the buffer.
 	bool LoadFileFromMemory( uint8 *pMem, eColorKeyType colorKey, int inputSize = 0, bool bAddAlphaChannelIfNotPowerOfTwo =false, bool bApplyCheckerboardFix =false );
 	void Blit(int dstX, int dstY, SoftSurface *pSrc, int srcX = 0, int srcY = 0, int srcWidth = 0, int srcHeight = 0); //paste an image over ours
 	void SetCustomColorKey(glColorBytes color) { m_customColorKey = color; }
@@ -268,8 +270,9 @@ private:
 	bool IsCheckerboardAlphaShadowPixel(const glColorBytes * aPixel);
 	bool IsCheckerboardSolidShadowPixel(glColorBytes * pImg, int x, int y, const glColorBytes & aPixel);
 	void FadeCheckerboardAlphaPixel(glColorBytes * aDestination, const glColorBytes& aSource);
-	bool LoadBMPTexture(uint8 *pMem);
-	bool LoadBMPTextureCheckerBoardFix(uint8 *pMem);
+	bool LoadBMPTexture(uint8 *pMem, int inputSize);
+	bool LoadBMPTextureCheckerBoardFix(uint8 *pMem, int inputSize);
+	void SetRLEPixel(long long x, long long y, uint8 paletteIndex, bool bCheckColorKey);
 	void Decode32BitBMPPixels(const uint8 *pMem, const uint8 *pPixelData, int totalPitch, glColorBytes *pImg);
 	void Decode16BitBMPPixels(const uint8 *pMem, const uint8 *pPixelData, int totalPitch, glColorBytes *pImg);
 #ifdef RT_PNG_SUPPORT
@@ -278,7 +281,7 @@ private:
 	void ParseRGBA(const png_structp& png_ptr, const png_infop& info_ptr);
 #endif
 	
-	bool LoadRTTexture(uint8 *pMem);
+	bool LoadRTTexture(uint8 *pMem, int inputSize);
 	void BlitRGBFromRGBA( int dstX, int dstY, SoftSurface *pSrc, int srcX /*= 0*/, int srcY /*= 0*/, int srcWidth /*= 0*/, int srcHeight /*= 0*/ );
 	void BlitRGBAFromRGB(int dstX, int dstY, SoftSurface *pSrc, int srcX /*= 0*/, int srcY /*= 0*/, int srcWidth /*= 0*/, int srcHeight /*= 0*/);
 	void BlitRGBFromRGB(int dstX, int dstY, SoftSurface *pSrc, int srcX /*= 0*/, int srcY /*= 0*/, int srcWidth /*= 0*/, int srcHeight /*= 0*/);

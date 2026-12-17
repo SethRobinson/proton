@@ -2,6 +2,7 @@
 #include "JPGSurfaceLoader.h"
 #include "SoftSurface.h"
 #include "util/ResourceUtils.h"
+#include "ImageSafety.h"
 #include "addons/TinyEXIF-master/TinyEXIF.h"
 
 #define TINYEXIF_NO_XMP_SUPPORT
@@ -54,7 +55,14 @@ void JPGSurfaceLoader::init_source (j_decompress_ptr cinfo)
 
 boolean JPGSurfaceLoader::fill_input_buffer (j_decompress_ptr cinfo)
 {
-	// DO NOTHING
+	//The whole file was handed over at the start, so being asked for more means the data ended before the image
+	//did.  Give the decoder an end-of-image marker, as libjpeg's own sources do: it finishes with what it has.
+	//(Returning without doing this made it carry on reading past the end of the buffer.)
+	static const JOCTET endOfImage[2] = { (JOCTET)0xFF, (JOCTET)JPEG_EOI };
+
+	jpeg_source_mgr * src = cinfo->src;
+	src->next_input_byte = endOfImage;
+	src->bytes_in_buffer = 2;
 	return 1;
 }
 
@@ -65,6 +73,13 @@ void JPGSurfaceLoader::skip_input_data (j_decompress_ptr cinfo, long count)
 	jpeg_source_mgr * src = cinfo->src;
 	if(count > 0)
 	{
+		//a marker can say it's longer than what is left of the file
+		while (count > (long)src->bytes_in_buffer)
+		{
+			count -= (long)src->bytes_in_buffer;
+			fill_input_buffer(cinfo);
+		}
+
 		src->bytes_in_buffer -= count;
 		src->next_input_byte += count;
 	}
@@ -90,7 +105,10 @@ bool JPGSurfaceLoader::LoadFromMem( uint8 *pMem, int inputSize, SoftSurface *pSu
 	// allocate and initialize JPEG decompression object
 	struct jpeg_decompress_struct cinfo;
 	struct irr_jpeg_error_mgr jerr;
-	uint8 **rowPtr=NULL;
+
+	//(volatile: these are set after the setjmp below and freed by its error path)
+	uint8 ** volatile rowPtr=NULL;
+	uint8 * volatile output=NULL;
 	memset(&cinfo, 0, sizeof(cinfo));
 	//We have to set up the error handler first, in case the initialization
 	//step fails.  (Unlikely, but it could happen if you are out of memory.)
@@ -113,6 +131,7 @@ bool JPGSurfaceLoader::LoadFromMem( uint8 *pMem, int inputSize, SoftSurface *pSu
 
 		// if the row pointer was created, we delete it.
 			SAFE_DELETE_ARRAY(rowPtr);
+			SAFE_DELETE_ARRAY(output);
 		// return null pointer
 			return 0;
 	}
@@ -123,7 +142,8 @@ bool JPGSurfaceLoader::LoadFromMem( uint8 *pMem, int inputSize, SoftSurface *pSu
 	jpeg_source_mgr jsrc;
 
 	// Set up data pointer
-	jsrc.bytes_in_buffer = inputSize;
+	//(a caller that doesn't know the size of its buffer passes 0: the decoder then isn't held to a size, as before)
+	jsrc.bytes_in_buffer = inputSize > 0 ? (size_t)inputSize : (size_t)ImageSafety::C_SIZE_UNKNOWN;
 	jsrc.next_input_byte = (JOCTET*)pMem;
 	cinfo.src = &jsrc;
 
@@ -166,12 +186,24 @@ bool JPGSurfaceLoader::LoadFromMem( uint8 *pMem, int inputSize, SoftSurface *pSu
 	// Start decompressor
 	jpeg_start_decompress(&cinfo);
 	// Get image data
-	uint16 rowspan = cinfo.image_width * cinfo.out_color_components;
 	uint32 width = cinfo.image_width;
 	uint32 height = cinfo.image_height;
 
+	//a row is as wide as the decoder is going to write it.  (This was a 16 bit number, so an image more than
+	//21845 pixels wide got a buffer smaller than its rows.)
+	const size_t rowspan = (size_t)cinfo.output_width * cinfo.output_components;
+
+	if (cinfo.output_width != width || cinfo.output_height != height
+		|| (cinfo.output_components != 3 && cinfo.output_components != 4)
+		|| !ImageSafety::PixelBufferFits(width, height, 4))
+	{
+		LogError("Can't load jpg: unhandled size or format (%d by %d)", (int)width, (int)height);
+		jpeg_destroy_decompress(&cinfo);
+		return false;
+	}
+
 	// Allocate memory for buffer
-	uint8* output = new uint8[rowspan * height];
+	output = new uint8[rowspan * height];
 
 	// Here we use the library's state variable cinfo.output_scanline as the
 	// loop counter, so that we don't have to keep track ourselves.
@@ -186,7 +218,7 @@ bool JPGSurfaceLoader::LoadFromMem( uint8 *pMem, int inputSize, SoftSurface *pSu
 	while( cinfo.output_scanline < cinfo.output_height )
 		rowsRead += jpeg_read_scanlines( &cinfo, &rowPtr[rowsRead], cinfo.output_height - rowsRead );
 
-	delete [] rowPtr;
+	SAFE_DELETE_ARRAY(rowPtr);
 	// Finish decompression
 
 	jpeg_finish_decompress(&cinfo);
@@ -208,7 +240,11 @@ bool JPGSurfaceLoader::LoadFromMem( uint8 *pMem, int inputSize, SoftSurface *pSu
 		surfType = SoftSurface::SURFACE_RGBA;
 	}
 
-	pSurf->Init(width, height, surfType);
+	if (!pSurf->Init(width, height, surfType))
+	{
+		SAFE_DELETE_ARRAY(output);
+		return false;
+	}
 	
 	const uint32 size = pSurf->GetBytesPerPixel()*width*height;
 	uint8* data = pSurf->GetPixelData();

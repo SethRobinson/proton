@@ -11,6 +11,8 @@
 #include "JPGSurfaceLoader.h"
 #include "stdio.h"
 #include "util/RTFileFormat.h"
+#include "ImageSafety.h"
+#include <new>
 
 SoftSurface::SoftSurface()
 {
@@ -54,6 +56,14 @@ void SoftSurface::Kill()
 bool SoftSurface::Init( int sizex, int sizey, eSurfaceType type, bool bRememberOriginalData )
 {
 	Kill();
+
+	if (sizex < 0 || sizey < 0 || (sizex > 0 && sizey > 0 && !ImageSafety::PixelBufferFits(sizex, sizey, 4)))
+	{
+		LogError("SoftSurface::Init: can't make a surface of %d by %d", sizex, sizey);
+		m_width = m_height = 0;
+		m_originalWidth = m_originalHeight = 0;
+		return false;
+	}
 
 	m_width = sizex;
 	m_height = sizey;
@@ -145,7 +155,7 @@ bool SoftSurface::LoadFile( string fName, eColorKeyType colorKey, bool addBasePa
 	FileInstance f(fName, addBasePath);
 	if (!f.IsLoaded()) return false;
 
-	return LoadFileFromMemory(f.GetAsBytes(), colorKey, 0, false, bApplyCheckerboardFix);
+	return LoadFileFromMemory(f.GetAsBytes(), colorKey, f.GetSize(), false, bApplyCheckerboardFix);
 }
 
 bool SoftSurface::SetPaletteFromBMP(const string fName, eColorKeyType colorKey)
@@ -168,9 +178,16 @@ bool SoftSurface::SetPaletteFromBMP(const string fName, eColorKeyType colorKey)
 	
 	//new way
 
-	uint8 *pPaletteData = f.GetAsBytes()+14+sizeof(BMPImageHeader);
+	const int paletteOffset = 14 + (int)sizeof(BMPImageHeader);
+	if (f.GetSize() < paletteOffset)
+	{
+		LogError("SetPaletteFromBMP: %s is too short to be a BMP", fName.c_str());
+		return false;
+	}
 
-	int colors = 256;
+	uint8 *pPaletteData = f.GetAsBytes()+paletteOffset;
+
+	uint32 colors = 256;
 	uint32 colorsUsed;
 	memcpy(&colorsUsed, f.GetAsBytes()+14+36, sizeof(uint32)); //instead of &pBmpImageInfo->ColorsUsed for alignment reasons
 
@@ -179,8 +196,12 @@ bool SoftSurface::SetPaletteFromBMP(const string fName, eColorKeyType colorKey)
 		//looks like they don't use all the colors available
 		colors = colorsUsed;
 	}
-	
-	LoadPaletteDataFromBMPMemory(pPaletteData, colors);
+
+	//never more than the palette holds or the file has
+	colors = rt_min(colors, (uint32)C_MAX_PALETTE_SIZE);
+	colors = rt_min(colors, (uint32)(f.GetSize() - paletteOffset) / 4);
+
+	LoadPaletteDataFromBMPMemory(pPaletteData, (int)colors);
 	return true; //success
 }
 
@@ -417,8 +438,55 @@ static bool ReadBMPHeightAndRows(const BMPImageHeader &info, uint8 *&pPixelData,
 
 //Special version that can modified checkerboard patterns to 32 bit shadows instead.  Changes by Dan Walma released under CC0 ( http://www.dinknetwork.com/forum.cgi?MID=200849#200860 )
 
-bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
+//A BMP that stops before its last rows still loads (see ImageSafety::ReadBMPLayout).  The loaders below read whole
+//rows straight from the file's buffer, so for such a file they get a copy that is as long as the header says, with
+//zeros where the file has nothing.
+class PaddedBMPCopy
 {
+public:
+	PaddedBMPCopy() : m_pData(NULL) {}
+	~PaddedBMPCopy() { delete [] m_pData; }
+
+	//returns the buffer to read from (pMem itself when nothing is missing), or NULL if out of memory
+	uint8 * Get(uint8 *pMem, int inputSize, const ImageSafety::BMPLayout &layout)
+	{
+		if (!layout.bPixelsCutShort) return pMem;
+
+		m_pData = new (std::nothrow) uint8[layout.fileBytesNeeded];
+		if (!m_pData) return NULL;
+
+		memcpy(m_pData, pMem, inputSize);
+		memset(m_pData + inputSize, 0, layout.fileBytesNeeded - inputSize);
+		return m_pData;
+	}
+
+private:
+	uint8 *m_pData;
+};
+
+bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem, int inputSize)
+{
+	//everything the header claims is checked against the buffer before it's believed
+	ImageSafety::BMPLayout layout;
+	const char *pLayoutError = ImageSafety::ReadBMPLayout(pMem, ImageSafety::NormalizeInputSize(inputSize), layout);
+	if (pLayoutError)
+	{
+		LogError("Can't load BMP: %s", pLayoutError);
+		m_width = m_height = 0;
+		m_originalWidth = m_originalHeight = 0;
+		return false;
+	}
+
+	PaddedBMPCopy paddedCopy;
+	pMem = paddedCopy.Get(pMem, inputSize, layout);
+	if (!pMem)
+	{
+		LogError("Can't load BMP: out of memory");
+		m_width = m_height = 0;
+		m_originalWidth = m_originalHeight = 0;
+		return false;
+	}
+
 	BMPImageHeader *pBmpImageInfo = (BMPImageHeader*)&pMem[14];
 	//get around alignment issues
 	BMPImageHeader bmpImageInfoCopy;
@@ -486,7 +554,6 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 
 	default:
 		LogError("Don't handle %d bit bmps yet", bmpImageInfoCopy.BitCount);
-		assert(0);
 		return false;
 
 	}
@@ -504,7 +571,6 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 		if (srcBytesPerPixel != 2 && srcBytesPerPixel != 4)
 		{
 			LogError("Don't handle %d bit bitfield bitmaps yet", bmpImageInfoCopy.BitCount);
-			assert(0);
 			return false;
 		}
 		break;
@@ -512,7 +578,6 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 	default:
 
 		LogError("Don't handle this kind of compressed bitmap yet");
-		assert(0);
 		return false;
 	}
 
@@ -543,10 +608,9 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 			colors = bmpImageInfoCopy.ColorsUsed;
 		}
 
-		assert(bmpImageInfoCopy.Compression == BMP_COMPRESSION_NONE);
-
 		//load the palette info.  Note:  Bitmaps are BGR format
-		uint8 *pPaletteData = (uint8*)pBmpImageInfo + bmpImageInfoCopy.Size;
+		uint8 *pPaletteData = pMem + layout.paletteOffset;
+		colors = layout.paletteColors; //no more than the palette holds and the file has
 		LoadPaletteDataFromBMPMemory(pPaletteData, colors);
 
 
@@ -596,23 +660,19 @@ bool SoftSurface::LoadBMPTextureCheckerBoardFix(uint8 *pMem)
 			//looks like they don't use all the colors available
 			colors = bmpImageInfoCopy.ColorsUsed;
 		}
-		uint8 *pPaletteData = (uint8*)pBmpImageInfo + bmpImageInfoCopy.Size;
+		uint8 *pPaletteData = pMem + layout.paletteOffset;
+		colors = layout.paletteColors; //no more than the palette holds and the file has
 		LoadPaletteDataFromBMPMemory(pPaletteData, colors);
 		if (bmpImageInfoCopy.Compression == BMP_COMPRESSION_RLE8)
 		{
-			uint8* lTempData = new uint8[bmpImageInfoCopy.Size];
-
-			if (!RLE8BitDecompress(m_pPixels, pPixelData, dataSize, bmpImageInfoCopy.Size))
+			memset(m_pPixels, 0, dataSize); //the stream may skip pixels, and those shouldn't be whatever was in memory
+			if (!RLE8BitDecompress(m_pPixels, pPixelData, dataSize, layout.pixelBytesAvailable))
 			{
 				LogError("Error decompressing RLE bitmap");
 				SAFE_DELETE_ARRAY(m_pPixels);
 				m_surfaceType = SURFACE_NONE;
 				return false;
 			}
-
-			delete[] lTempData;
-
-			// TODO
 		}
 		else
 		{
@@ -754,15 +814,15 @@ void ReadDataFromInputStream(png_structp png_ptr, png_bytep outBytes,
 	if (io_ptr == NULL)
 		return;   
 	std::pair<unsigned char*, int>& inputStream = *(std::pair<unsigned char*, int>*)io_ptr;
-	int length = 0;
-	if (byteCountToRead > (png_size_t)inputStream.second)
+	if (inputStream.second < 0 || byteCountToRead > (png_size_t)inputStream.second)
 	{
-		length = inputStream.second;
+		//the file ends before the image does.  (Handing libpng fewer bytes than it asked for would leave it
+		//working on whatever was in its buffer.)
+		inputStream.second = 0;
+		png_error(png_ptr, "PNG data is cut short");
+		return;
 	}
-	else
-	{
-		length = (int)byteCountToRead;
-	}
+	int length = (int)byteCountToRead;
 	memcpy(outBytes, inputStream.first, length);
 	inputStream.first += length;
 	inputStream.second -= length;
@@ -782,17 +842,28 @@ bool SoftSurface::LoadPNGTexture(uint8 *pMem, int inputSize, bool bApplyCheckerB
 	if (!info_ptr)
 	{
 		LogError("png_create_info_struct failed");
+		png_destroy_read_struct(&png_ptr, NULL, NULL);
 		return false;
 	}
 
+	//libpng reports every problem with the file by jumping back here, so what was allocated on the way is kept
+	//where this can free it
+	png_bytep * volatile row_pointers = NULL;
+	png_byte * volatile pRowData = NULL;
+
 	if (setjmp(png_jmpbuf(png_ptr)))
 	{
-		LogError("Error during init_io");
+		LogError("Error reading PNG");
+		png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+		SAFE_DELETE_ARRAY(row_pointers);
+		SAFE_DELETE_ARRAY(pRowData);
+		SAFE_DELETE_ARRAY(m_pPixels);
+		m_width = m_height = 0;
 		return false;
 	}
 
 	// 8 = skip past png header
-	std::pair<unsigned char*, int> lPair = std::make_pair(pMem + 8, inputSize - 8);
+	std::pair<unsigned char*, int> lPair = std::make_pair(pMem + 8, ImageSafety::NormalizeInputSize(inputSize) - 8);
 	png_set_read_fn(png_ptr, &lPair, ReadDataFromInputStream);
 	png_set_sig_bytes(png_ptr, 8);
 
@@ -831,19 +902,25 @@ bool SoftSurface::LoadPNGTexture(uint8 *pMem, int inputSize, bool bApplyCheckerB
 	bit_depth = png_get_bit_depth(png_ptr, info_ptr);
 	m_usedPitch = m_width * m_bytesPerPixel;
 
-	/* read file */
-	if (setjmp(png_jmpbuf(png_ptr)))
+	const size_t rowBytes = png_get_rowbytes(png_ptr, info_ptr);
+
+	//the conversions asked for above leave 1, 3 or 4 bytes a pixel, anything else isn't decoded below
+	if (!ImageSafety::PixelBufferFits(m_width, m_height, m_bytesPerPixel) || rowBytes > (size_t)m_width * 4)
 	{
-		LogError("Error during read_image");
+		LogError("Can't load PNG: unhandled size or format (%d by %d)", m_width, m_height);
+		png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+		m_width = m_height = 0;
 		return false;
 	}
-	
+
+	/* read file */
 	m_pPixels = new uint8[m_width*m_height*m_bytesPerPixel];
 	glColorBytes *pImg = (glColorBytes*)m_pPixels;
 
-	png_bytep* row_pointers = new png_bytep[m_height];
+	pRowData = new png_byte[rowBytes * m_height];
+	row_pointers = new png_bytep[m_height];
 	for (int y = 0; y<m_height; y++)
-		row_pointers[y] = new png_byte[png_get_rowbytes(png_ptr, info_ptr)];
+		row_pointers[y] = pRowData + rowBytes * y;
 
 	png_read_image(png_ptr, row_pointers);
 
@@ -914,15 +991,13 @@ bool SoftSurface::LoadPNGTexture(uint8 *pMem, int inputSize, bool bApplyCheckerB
 	}
 	default:
 		LogError("Unsupported PNG ColorType enum value.\n");
-		for (int y = 0; y < m_height; y++)
-			delete[] row_pointers[y];
-		delete[] row_pointers;
+		SAFE_DELETE_ARRAY(row_pointers);
+		SAFE_DELETE_ARRAY(pRowData);
 		png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
 		return false;
 	}
-	for (int y = 0; y < m_height; y++)
-		delete[] row_pointers[y];
-	delete[] row_pointers;
+	SAFE_DELETE_ARRAY(row_pointers);
+	SAFE_DELETE_ARRAY(pRowData);
 	
 	//png_read_image(png_ptr, (png_bytepp)m_pPixels);
 	
@@ -1131,8 +1206,29 @@ void SoftSurface::FadeCheckerboardAlphaPixel(glColorBytes * aDestination, const 
 	}
 }
 
-bool SoftSurface::LoadBMPTexture(uint8 *pMem)
+bool SoftSurface::LoadBMPTexture(uint8 *pMem, int inputSize)
 {
+	//everything the header claims is checked against the buffer before it's believed
+	ImageSafety::BMPLayout layout;
+	const char *pLayoutError = ImageSafety::ReadBMPLayout(pMem, ImageSafety::NormalizeInputSize(inputSize), layout);
+	if (pLayoutError)
+	{
+		LogError("Can't load BMP: %s", pLayoutError);
+		m_width = m_height = 0;
+		m_originalWidth = m_originalHeight = 0;
+		return false;
+	}
+
+	PaddedBMPCopy paddedCopy;
+	pMem = paddedCopy.Get(pMem, inputSize, layout);
+	if (!pMem)
+	{
+		LogError("Can't load BMP: out of memory");
+		m_width = m_height = 0;
+		m_originalWidth = m_originalHeight = 0;
+		return false;
+	}
+
 
 	BMPImageHeader *pBmpImageInfo = (BMPImageHeader*)&pMem[14];
 
@@ -1201,7 +1297,6 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 
 	default:
 		LogError("Don't handle %d bit bmps yet", bmpImageInfoCopy.BitCount);
-		assert(0);
 		return false;
 
 	} 
@@ -1218,7 +1313,6 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 		if (srcBytesPerPixel != 2 && srcBytesPerPixel != 4)
 		{
 			LogError("Don't handle %d bit bitfield bitmaps yet", bmpImageInfoCopy.BitCount);
-			assert(0);
 			return false;
 		}
 		break;
@@ -1226,7 +1320,6 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 	default:
 
 		LogError("Don't handle this kind of compressed bitmap yet");
-		assert(0);
 		return false;
 	}
 
@@ -1256,10 +1349,9 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 			colors = bmpImageInfoCopy.ColorsUsed;
 		}
 
-		assert(bmpImageInfoCopy.Compression == BMP_COMPRESSION_NONE);
-
 		//load the palette info.  Note:  Bitmaps are BGR format
-		uint8 *pPaletteData = (uint8*)pBmpImageInfo + bmpImageInfoCopy.Size;
+		uint8 *pPaletteData = pMem + layout.paletteOffset;
+		colors = layout.paletteColors; //no more than the palette holds and the file has
 		LoadPaletteDataFromBMPMemory(pPaletteData, colors);
 
 		glColorBytes *pImg = (glColorBytes*)m_pPixels;
@@ -1301,7 +1393,8 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 	
 		if (bmpImageInfoCopy.Compression == BMP_COMPRESSION_RLE8)
 		{
-			if (!RLE8BitDecompress(m_pPixels, pPixelData, dataSize,bmpImageInfoCopy.Size))
+			memset(m_pPixels, 0, dataSize); //the stream may skip pixels, and those shouldn't be whatever was in memory
+			if (!RLE8BitDecompress(m_pPixels, pPixelData, dataSize, layout.pixelBytesAvailable))
 			{
 				LogError("Error decompressing RLE bitmap");
 				SAFE_DELETE_ARRAY(m_pPixels);
@@ -1322,7 +1415,8 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 
 		//load the palette info.  Note:  Bitmaps are BGR format
 
-		uint8 *pPaletteData = (uint8*)pBmpImageInfo + bmpImageInfoCopy.Size;
+		uint8 *pPaletteData = pMem + layout.paletteOffset;
+		colors = layout.paletteColors; //no more than the palette holds and the file has
 		LoadPaletteDataFromBMPMemory(pPaletteData, colors);
 
 	}else if (srcBytesPerPixel == 2)
@@ -1419,10 +1513,32 @@ bool SoftSurface::LoadBMPTexture(uint8 *pMem)
 
 
 #define GL_RGBA8 0x8058
-bool SoftSurface::LoadRTTexture(uint8 *pMem)
+bool SoftSurface::LoadRTTexture(uint8 *pMem, int inputSize)
 {
-	rttex_header *pTexHeader = (rttex_header*)pMem;
-	rttex_mip_header *pMipSection;
+	inputSize = ImageSafety::NormalizeInputSize(inputSize);
+
+	//the sizes in the two headers are checked against each other and the buffer before anything is copied
+	const int headerBytes = (int)(sizeof(rttex_header) + sizeof(rttex_mip_header));
+	if (inputSize < headerBytes)
+	{
+		LogError("Can't load rttex: the file is shorter than its header");
+		return false;
+	}
+
+	//(copies, the file's bytes may not be aligned)
+	rttex_header texHeader;
+	rttex_mip_header mipSection;
+	memcpy(&texHeader, pMem, sizeof(rttex_header));
+	memcpy(&mipSection, pMem + sizeof(rttex_header), sizeof(rttex_mip_header));
+	rttex_header *pTexHeader = &texHeader;
+	rttex_mip_header *pMipSection = &mipSection;
+
+	if (!ImageSafety::PixelBufferFits(pTexHeader->width, pTexHeader->height, 4)
+		|| !ImageSafety::RangeFits(headerBytes, pMipSection->dataSize, inputSize))
+	{
+		LogError("Can't load rttex: bad size in its header");
+		return false;
+	}
 
 	m_width = pTexHeader->width;
 	m_height = pTexHeader->height;
@@ -1437,7 +1553,6 @@ bool SoftSurface::LoadRTTexture(uint8 *pMem)
 #define GL_COMPRESSED_RGBA_PVRTC_2BPPV1_IMG			0x8C03 //35843
 
 
-	pMipSection = (rttex_mip_header*)pCurPos;
 	pCurPos += sizeof(rttex_mip_header);
 	uint8 *pTextureData =  (uint8*)pCurPos ;
 
@@ -1457,10 +1572,17 @@ bool SoftSurface::LoadRTTexture(uint8 *pMem)
 
 		if (texType == RT_FORMAT_EMBEDDED_FILE)
 		{
+			//an rttex holds a jpg this way, never another rttex (which could go on holding the next one)
+			if (pMipSection->dataSize < 8 || strncmp((char*)pTextureData, C_RTFILE_TEXTURE_HEADER, 6) == 0)
+			{
+				LogError("Can't load rttex: bad embedded file");
+				m_width = m_height = 0;
+				return false;
+			}
+
 			if (!LoadFileFromMemory(pTextureData, SoftSurface::COLOR_KEY_NONE, pMipSection->dataSize))
 			{
 				LogMsg("(Failed to load jpg in SoftSurface)");
-				assert(!"failed to load jpg in SoftSurface");
 				return false;
 			}
 
@@ -1474,15 +1596,19 @@ bool SoftSurface::LoadRTTexture(uint8 *pMem)
 				surfType = SURFACE_RGB;
 			}
 			
-			Init(m_width, m_height, surfType, true);
+			if (!Init(m_width, m_height, surfType, true)) return false;
 
 			//copy image data
-			assert(pMipSection->dataSize == m_width*m_height*GetBytesPerPixel() && "We only support RGB and RGBA when loading rttex from SoftSurface");
-			memcpy(m_pPixels, pTextureData, pMipSection->dataSize);
+			//the header says how many bytes follow, the surface says how many it holds: never more than either
+			const int surfaceBytes = m_width*m_height*GetBytesPerPixel();
+			const int copyBytes = rt_min(pMipSection->dataSize, surfaceBytes);
+			memcpy(m_pPixels, pTextureData, copyBytes);
+			if (copyBytes < surfaceBytes) memset(m_pPixels + copyBytes, 0, surfaceBytes - copyBytes);
 		}
 	} else
 	{
-		assert(!"SoftSurface can't decode PVR images!");
+		LogError("SoftSurface can't decode PVR images");
+		return false;
 	}
 
 	if (GetSurfaceType() == SURFACE_RGBA)
@@ -1502,6 +1628,13 @@ bool SoftSurface::LoadFileFromMemory( uint8 *pMem, eColorKeyType colorKey, int i
 	
 	Kill();
 	SetColorKeyType(colorKey);
+
+	if (!pMem || (inputSize > 0 && inputSize < 8))
+	{
+		//too short to tell what it is (the checks below read up to 8 bytes)
+		LogError("Surface: Unknown file type");
+		return false;
+	}
 
 	if (*((uint16*)pMem) == C_JPG_HEADER_MARKER)
 	{
@@ -1536,15 +1669,15 @@ bool SoftSurface::LoadFileFromMemory( uint8 *pMem, eColorKeyType colorKey, int i
 		//we've got a bitmap on our hands it looks like
 		if (bApplyCheckerboardFix)
 		{
-			return LoadBMPTextureCheckerBoardFix(pMem);
+			return LoadBMPTextureCheckerBoardFix(pMem, inputSize);
 		}
 		else
 		{
-			return LoadBMPTexture(pMem);
+			return LoadBMPTexture(pMem, inputSize);
 		}
 	} else if (strncmp((char*)pMem, C_RTFILE_TEXTURE_HEADER, 6) == 0)
 	{
-		return LoadRTTexture(pMem);
+		return LoadRTTexture(pMem, inputSize);
 	} else
 	{
 		LogError("Surface: Unknown file type");
@@ -1564,27 +1697,63 @@ void SoftSurface::IncreaseMemCounter(int mem)
 }
 
 
+//Sets one decoded RLE pixel, if it's inside the image.  The stream says where its pixels go (line ends, jumps), so
+//a position is only used after checking it.  Checked against the whole pixel buffer and not the row, because a row
+//that runs long has always spilled into the start of the next one.
+void SoftSurface::SetRLEPixel(long long x, long long y, uint8 paletteIndex, bool bCheckColorKey)
+{
+	if (x < 0 || y < 0) return;
+
+	const long long pitch = GetPitch();
+	const long long imageBytes = pitch * m_height;
+
+	if (GetSurfaceType() == SURFACE_RGBA)
+	{
+		if (y * (long long)m_usedPitch + x * 4 + 4 > imageBytes) return;
+
+		if (bCheckColorKey && paletteIndex == m_colorKeyPaletteIndex)
+		{
+			//transparent pixel
+			SetPixel((int)x, (int)y, glColorBytes(0, 0, 0, 0));
+		}
+		else
+		{
+			SetPixel((int)x, (int)y, GetPalette()[paletteIndex]);
+		}
+	}
+	else
+	{
+		assert(GetSurfaceType() != SURFACE_RGB);
+		if (y * pitch + x + 1 > imageBytes) return;
+		SetPixel((int)x, (int)y, paletteIndex);
+	}
+}
+
 //based on source by Codehead 08/11/04 taken from http://gpwiki.org/index.php/LoadBMPCpp
 
-bool SoftSurface::RLE8BitDecompress(uint8 *pDst, uint8 *pSrc, int dstSize, int imageInfoSize)
+//srcSize is how many bytes of pSrc may be read.  A stream that stops before its end marker gives the image as far
+//as it got.
+bool SoftSurface::RLE8BitDecompress(uint8 *pDst, uint8 *pSrc, int dstSize, int srcSize)
 {
 	unsigned char bOpCode,bVal;
-	int iCount,iPos,iIndex;
+	int iCount,iPos;
 	
 	iPos=0;
-	iIndex=0;
 
-	int x = 0;
-	int y = 0;
+	long long x = 0;
+	long long y = 0;
 
-	
-	while(1)
+	bool bDone = false;
+
+	while(!bDone)
 	{
 		// Stay on even bytes
 		while(iPos%2)
 		{
 			iPos++;
 		}
+
+		if (iPos > srcSize - 2) break; //out of data
 
 		bOpCode=pSrc[iPos];
 		bVal=pSrc[iPos+1];
@@ -1604,24 +1773,7 @@ bool SoftSurface::RLE8BitDecompress(uint8 *pDst, uint8 *pSrc, int dstSize, int i
 					//y++; //don't do this...
 				}
 
-				if (GetSurfaceType() == SURFACE_RGBA)
-				{
-					if (bVal == m_colorKeyPaletteIndex)
-					{
-						//transparent pixel
-						SetPixel(x, y, glColorBytes(0, 0, 0, 0));
-					}
-					else
-					{
-						SetPixel(x, y, GetPalette()[bVal]);
-					}
-				}
-				else
-				{
-					assert(GetSurfaceType() != SURFACE_RGB);
-					SetPixel(x, y, bVal);
-				}
-				//pDst[iIndex]=bVal;
+				SetRLEPixel(x, y, bVal, true);
 				x++;
 
 			}
@@ -1636,20 +1788,16 @@ bool SoftSurface::RLE8BitDecompress(uint8 *pDst, uint8 *pSrc, int dstSize, int i
 				break;
 
 			case 1:  // EOF, STOP!
-				
-				if (GetSurfaceType() == SURFACE_RGBA)
-				{
-					//flip surface
-					FlipY();
-				}
-				
-				return true;
+				bDone = true;
 				break;
 
-			case 2:  // Reposition, Never used
-				
-				assert(!"Uh.. you sure about that?");
-				//oh well, handle it anyway
+			case 2:  // Reposition, rare but allowed
+
+				if (iPos > srcSize - 2)
+				{
+					bDone = true;
+					break;
+				}
 
 				x += pSrc[iPos++];
 				y += pSrc[iPos++];
@@ -1660,24 +1808,26 @@ bool SoftSurface::RLE8BitDecompress(uint8 *pDst, uint8 *pSrc, int dstSize, int i
 				for(iCount=bVal;iCount!=0;iCount--)
 				{
 					//unoptimized.. but this is done very rarely in Dink
-					
-						if (GetSurfaceType() == SURFACE_RGBA)
-						{
-							if (iPos == m_colorKeyPaletteIndex)
-							{
-								//transparent pixel
-								SetPixel(x, y,glColorBytes(0,0,0,0));
-							}
-							else
-							{
-								SetPixel(x, y, GetPalette()[pSrc[iPos]]);
-							}
+
+					if (iPos >= srcSize)
+					{
+						bDone = true;
+						break;
 					}
-						else
+
+					//(this has always compared the position in the stream with the color key instead of the pixel, so
+					//a pixel copied this way is only see-through by accident.  Left alone, images depend on how it looks.)
+					if (GetSurfaceType() == SURFACE_RGBA && iPos == m_colorKeyPaletteIndex)
+					{
+						if (x >= 0 && y >= 0 && y * (long long)m_usedPitch + x * 4 + 4 <= (long long)GetPitch() * m_height)
 						{
-							assert(GetSurfaceType() != SURFACE_RGB);
-							SetPixel(x, y, pSrc[iPos]);
+							SetPixel((int)x, (int)y, glColorBytes(0,0,0,0));
 						}
+					}
+					else
+					{
+						SetRLEPixel(x, y, pSrc[iPos], false);
+					}
 					
 					++iPos;
 					x++;
@@ -1686,8 +1836,14 @@ bool SoftSurface::RLE8BitDecompress(uint8 *pDst, uint8 *pSrc, int dstSize, int i
 			}
 		}
 	}
-	
-	return false; //error if we got here
+
+	if (GetSurfaceType() == SURFACE_RGBA)
+	{
+		//flip surface
+		FlipY();
+	}
+
+	return true;
 }
 
 
@@ -1719,9 +1875,14 @@ void SoftSurface::LoadPaletteDataFromBMPMemory(uint8 *pPaletteData, int colors)
 {
 	glColorBytes colorKeyColor = GetColorKeyColor();
 	SetUsesAlpha(false);
+
+	//the count comes from a file, the palette doesn't grow
+	if (colors < 0) colors = 0;
+	if (colors > C_MAX_PALETTE_SIZE) colors = C_MAX_PALETTE_SIZE;
+
 	m_paletteColors = colors;
 	m_colorKeyPaletteIndex = -1;
-	
+
 
 	if (m_bForceBlackAndWhiteOnBmpPalettes)
 	{
@@ -2280,6 +2441,21 @@ void SoftSurface::Blit( int dstX, int dstY, SoftSurface *pSrc, int srcX /*= 0*/,
 	if (srcWidth == 0) srcWidth = pSrc->GetWidth();
 	if (srcHeight == 0) srcHeight  = pSrc->GetHeight();
 
+	if (srcX < 0)
+	{
+		//starts left of the source image, skip the part that isn't there
+		srcWidth += srcX;
+		dstX -= srcX;
+		srcX = 0;
+	}
+
+	if (srcY < 0)
+	{
+		srcHeight += srcY;
+		dstY -= srcY;
+		srcY = 0;
+	}
+
 	if (dstY < 0)
 	{
 		//it's out of bounds above the screen.. move it
@@ -2325,8 +2501,9 @@ void SoftSurface::Blit( int dstX, int dstY, SoftSurface *pSrc, int srcX /*= 0*/,
 	}
 
 	
-	//also truncate if we're drawing off the screen to the right
-	
+	//nothing left to draw (it's entirely off one of our edges, or the area asked for was empty)
+	if (srcWidth <= 0 || srcHeight <= 0) return;
+
 	SetModified(true);
 	
 	if (GetSurfaceType() == SURFACE_RGBA)

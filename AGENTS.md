@@ -242,6 +242,23 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   without end; use raw calls, not helpers that may log (`RemoveFile` does
   in Debug on a missing file).
 
+- Image loading (`shared/Renderer/SoftSurface.cpp`, `JPGSurfaceLoader.cpp`,
+  `ImageSafety.h`): what an image file says about itself is input, like an
+  archive's. Both BMP loaders read the header through
+  `ImageSafety::ReadBMPLayout`, which checks sizes, offsets and the palette
+  against the bytes that are really there before anything is allocated or
+  copied; the RTTEX and JPG paths check theirs the same way and
+  `SoftSurface::Blit` clips to both surfaces. Pass the real byte count to
+  `LoadFileFromMemory` (0 means unknown: the header is then only checked
+  against itself). Kept on purpose, real content needs it: a BMP whose last
+  rows are missing loads with those rows empty, and RLE8 data that runs
+  outside the picture is dropped rather than refused. `tests/image_safety.cpp`
+  covers it and builds without the engine (`tests/image_stubs/`, build lines
+  at the top of the file; build it without `NDEBUG`, a loader must not assert
+  on what a file holds or a Debug build stops on a bad file). RTDink's `script\TestAll.bat` runs it and its `-autotest` has
+  an `IMAGE_FILES` check. The vendored decoders are IJG jpeglib 6b (1998)
+  and libpng 1.6.55. The GPU-side loaders in `Surface.cpp` did not get these
+  checks: they are for data an app ships itself.
 - Archive unpacking (`shared/util/archive/`: `TarHandler`, `TarSafety.h`, on
   top of `shared/util/bzip2`): the tar.bz2 reader behind
   `UnpackArchiveComponent` (RTDink's DMOD installs). Whatever is in an archive
