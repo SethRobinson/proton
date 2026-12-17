@@ -296,8 +296,13 @@ Int32 BZ2_decompress ( DState* s )
             j++;
             if (j >= nGroups) RETURN(BZ_DATA_ERROR);
          }
-         s->selectorMtf[i] = j;
+         /* As upstream 1.0.8: a stream may list more selectors than a
+            block can ever use; read them all, keep what fits. */
+         if (i < BZ_MAX_SELECTORS)
+            s->selectorMtf[i] = j;
       }
+      if (nSelectors > BZ_MAX_SELECTORS)
+         nSelectors = BZ_MAX_SELECTORS;
 
       /*--- Undo the MTF values for the selectors. ---*/
       {

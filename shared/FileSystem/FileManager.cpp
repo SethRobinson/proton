@@ -129,8 +129,18 @@ uint8 * FileManager::Get( string fileName, int *pSizeOut, bool bAddBasePath, boo
 			}
 
 			fseek(fp, 0, SEEK_END);
-			*pSizeOut = (int)ftell(fp);
+			const long fileSize = ftell(fp);
 			fseek(fp, 0, SEEK_SET);
+
+			if (fileSize < 0 || fileSize >= 0x7fffffffL)
+			{
+				//can't tell its size, or it's too big to hold in memory this way
+				fclose(fp);
+				LogError("Can't load %s, it's too big", fileName.c_str());
+				return NULL;
+			}
+
+			*pSizeOut = (int)fileSize;
 
 			pData = (uint8*)new uint8[( (*pSizeOut) +1)];
 			if (!pData)
@@ -149,7 +159,7 @@ uint8 * FileManager::Get( string fileName, int *pSizeOut, bool bAddBasePath, boo
 		{
 			//let's decompress it to memory before passing it back
 			unsigned int decompressedSize;
-			uint8 *pDecompressedData = DecompressRTPackToMemory(pData, &decompressedSize);
+			uint8 *pDecompressedData = DecompressRTPackToMemory(pData, (unsigned int)*pSizeOut, &decompressedSize);
 			*pSizeOut = decompressedSize;
 			SAFE_DELETE_ARRAY(pData);
 			return pDecompressedData;

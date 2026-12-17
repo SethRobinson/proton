@@ -51,7 +51,8 @@ bool SaveToFile(const std::string &str, FILE *fp);
 //same thing but for mem
 
 bool IsPowerOf2(int n);
-uint8 * DecompressRTPackToMemory(uint8 *pMem, unsigned int *pDecompressedSize=NULL);
+uint8 * DecompressRTPackToMemory(uint8 *pMem, unsigned int *pDecompressedSize=NULL); //trusts the header in pMem: only for data that shipped with the app
+uint8 * DecompressRTPackToMemory(uint8 *pMem, unsigned int memByteSize, unsigned int *pDecompressedSize); //checks the header against memByteSize, NULL if it's off.  Use this one for loaded files
 uint8 * CompressMemoryToRTPack(uint8 *pSourceMem, unsigned int sourceByteSize, unsigned int *pCompressedSizeOut);
 
 int GetFileSize(const std::string &fName);

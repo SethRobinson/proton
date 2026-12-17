@@ -242,6 +242,29 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   without end; use raw calls, not helpers that may log (`RemoveFile` does
   in Debug on a missing file).
 
+- Archive unpacking (`shared/util/archive/`: `TarHandler`, `TarSafety.h`, on
+  top of `shared/util/bzip2`): the tar.bz2 reader behind
+  `UnpackArchiveComponent` (RTDink's DMOD installs). Whatever is in an archive
+  is untrusted input. Every entry name goes through
+  `TarSafety::MakeRelativePath` before a folder or file is made, sizes through
+  `TarSafety::ParseOctal`, and only folders and plain files are ever created
+  (links, devices and pax headers are stepped over, GNU long-name entries
+  refuse the archive). Keep it that way: check first, touch the disk after.
+  Real DMODs depend on quirks the parser keeps: once a `ustar` header has been
+  seen, any block without the magic is stepped over (old packers leave junk
+  blocks), the last file may have no padding or end blocks, and folder names
+  can end in a backslash. `tests/archive_safety.cpp` covers all of it and
+  builds without the engine (`tests/archive_stubs/` stands in; the build lines
+  are at the top of the file, RTDink's `script\TestAll.bat` runs it). Run it
+  after touching `archive/` or `bzip2/`, and when changing the parser also
+  compare its output on real DMODs against a plain reference extraction.
+- Packed files: any file loaded through `FileManager::Get` may start with an
+  RTPACK header, so its sizes are input too. Code that unpacks loaded data
+  uses `DecompressRTPackToMemory(pMem, memByteSize, &size)`, which checks the
+  header against the buffer and returns NULL when it doesn't fit; the
+  two-argument form trusts the header and is only for data built into the app.
+  RTDink's `-autotest` has a `PACKED_DECODE` check for it.
+
 ## Conventions for new app projects
 
 - Name the Windows project folder `windows_vs` (no Visual Studio year).

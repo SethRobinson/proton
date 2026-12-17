@@ -191,7 +191,36 @@ return NULL;
 #else
 	rtpack_header *pHeader = (rtpack_header*)pMem;
 	uint8 *pDeCompressed = zLibInflateToMemory( pMem+sizeof(rtpack_header), pHeader->compressedSize, pHeader->decompressedSize);
-	*pDecompressedSize = pHeader->decompressedSize;
+	if (pDecompressedSize) *pDecompressedSize = pHeader->decompressedSize;
+	return pDeCompressed;
+#endif
+}
+
+//The same for data that isn't known to be good (anything loaded from a file): memByteSize is how many
+//bytes pMem really holds.  Returns NULL, with 0 as the size, when the header doesn't fit that.
+//up to you to use SAFE_DELETE_ARRAY
+uint8 * DecompressRTPackToMemory(uint8 *pMem, unsigned int memByteSize, unsigned int *pDecompressedSize)
+{
+	if (pDecompressedSize) *pDecompressedSize = 0;
+
+#ifdef C_NO_ZLIB
+
+	assert(!"Can't decompress, zlib disabled with C_NO_ZLIB flag");
+	return NULL;
+
+#else
+	if (!pMem || memByteSize < sizeof(rtpack_header) || !IsAPackedFile(pMem)) return NULL;
+
+	rtpack_header header;
+	memcpy(&header, pMem, sizeof(rtpack_header));
+
+	if (header.compressedSize > memByteSize - sizeof(rtpack_header)) return NULL;
+
+	//zlib can't shrink anything by more than 1032 to 1, so a bigger claim than that isn't true
+	if ((unsigned long long)header.decompressedSize > (unsigned long long)header.compressedSize * 1032 + 1024) return NULL;
+
+	uint8 *pDeCompressed = zLibInflateToMemory(pMem + sizeof(rtpack_header), header.compressedSize, header.decompressedSize);
+	if (pDeCompressed && pDecompressedSize) *pDecompressedSize = header.decompressedSize;
 	return pDeCompressed;
 #endif
 }
@@ -219,8 +248,17 @@ uint8 * LoadFileIntoMemoryBasic(string fileName, unsigned int *length, bool bUse
 	}
 
 	fseek(fp, 0, SEEK_END);
-	*length = (unsigned int)ftell(fp);
+	const long fileSize = ftell(fp);
 	fseek(fp, 0, SEEK_SET);
+
+	if (fileSize < 0 || fileSize >= 0x7fffffffL)
+	{
+		//can't tell its size, or it's too big to hold in memory this way
+		fclose(fp);
+		return NULL;
+	}
+
+	*length = (unsigned int)fileSize;
 
 	uint8 *pData = new uint8[(*length) +1];
 	
@@ -430,6 +468,8 @@ uint8 * zLibInflateToMemory(uint8 *pInput, unsigned int compressedSize, unsigned
 	int ret;
 	z_stream strm;
 
+	if (decompressedSize == UINT_MAX) return 0; //the +1 below would wrap around to nothing
+
 	strm.zalloc = Z_NULL;
 	strm.zfree = Z_NULL;
 	strm.opaque = Z_NULL;
@@ -441,6 +481,7 @@ uint8 * zLibInflateToMemory(uint8 *pInput, unsigned int compressedSize, unsigned
 	uint8 *pDestBuff = new uint8[decompressedSize+1]; //room for extra null at the end;
 	if (!pDestBuff)
 	{
+		(void)inflateEnd(&strm);
 		return 0;
 	}
 	pDestBuff[decompressedSize] = 0; //add the extra null, if we decompressed a text file this can be useful
@@ -450,13 +491,20 @@ uint8 * zLibInflateToMemory(uint8 *pInput, unsigned int compressedSize, unsigned
 	strm.next_out = pDestBuff;
 	
 	ret = inflate(&strm, Z_NO_FLUSH);
+	const unsigned int bytesWritten = decompressedSize - strm.avail_out;
+	(void)inflateEnd(&strm);
+
 	if (! (ret == Z_OK || ret == Z_STREAM_END))
 	{
 		SAFE_DELETE_ARRAY(pDestBuff);
 		return 0;
 	}
 
-	(void)inflateEnd(&strm);
+	if (bytesWritten < decompressedSize)
+	{
+		//the data held less than it said it would, blank the rest
+		memset(pDestBuff + bytesWritten, 0, decompressedSize - bytesWritten);
+	}
 
 	return pDestBuff;
 }

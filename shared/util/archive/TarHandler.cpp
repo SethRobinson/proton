@@ -1,14 +1,23 @@
 #include "PlatformPrecomp.h"
 #include "TarHandler.h"
+#include "TarSafety.h"
+
+#define C_TAR_BLOCK_SIZE 512
+
+//a header is one block exactly, the parser counts on it
+typedef char tar_header_must_be_one_block[(sizeof(tar_header) == C_TAR_BLOCK_SIZE) ? 1 : -1];
 
 TarHandler::TarHandler()
 {
 	m_fp = NULL;
 	m_fpOut = NULL;
-	m_state = STATE_NONE;
+	m_bzf = NULL;
+	m_bzerr = BZ_OK;
+	m_nread = 0;
+	m_error = 0;
 	m_pBzipBuffer = NULL;
 	m_bLimitOutputToSingleSubDir = false;
-	
+	Kill();
 }
 
 TarHandler::~TarHandler()
@@ -17,8 +26,16 @@ TarHandler::~TarHandler()
 	SAFE_DELETE_ARRAY(m_pBzipBuffer);
 }
 
-void TarHandler::Kill()
+//Lets go of the bzip2 reader and both files.  Safe to call at any point, any number of times.
+void TarHandler::CloseStreams()
 {
+	if (m_bzf)
+	{
+		int bzerrDummy;
+		BZ2_bzReadClose(&bzerrDummy, m_bzf);
+		m_bzf = NULL;
+	}
+
 	if (m_fp)
 	{
 		fclose(m_fp);
@@ -30,405 +47,375 @@ void TarHandler::Kill()
 		fclose(m_fpOut);
 		m_fpOut = NULL;
 	}
+}
+
+void TarHandler::Kill()
+{
+	CloseStreams();
 
 	m_state = STATE_NONE;
 	memset(&m_tarHeader, 0, sizeof(tar_header));
 	m_tarHeaderBytesRead = 0;
 	m_tarState = TAR_STATE_FILLING_HEADER;
+	m_tarFileOutBytesLeft = 0;
 	m_totalBytesWritten = 0;
 	m_bytesNeededToReachBlock = 0;
 	m_bForceLowerCaseFileNames = true;
 	m_bIsUSTARFormat = false; //we'll detect this
-}
-
-void TarHandler::panic(const char *pMessage)
-{
-	LogMsg(pMessage);
-}
-
-bool myfeof ( FILE* f )
-{
-	int c = fgetc ( f );
-	if (c == EOF) return true;
-	ungetc ( c, f );
-	return false;
+	m_bLastEntryWasEmpty = false;
 }
 
 void TarHandler::OnBZIPError(int error)
 {
+	CloseStreams();
 	m_state = STATE_ERROR;
 	m_error = error;
 	LogError("TarHandler: Error %d", error);
 }
 
-
-/* string-octal to integer conversion */
-int oct_to_int(char *oct)
+int TarHandler::GetBytesWritten()
 {
-	int i;
-	sscanf(oct, "%o", &i);
-	return i;
+	if (m_totalBytesWritten > 0x7fffffffULL) return 0x7fffffff;
+	return (int)m_totalBytesWritten;
 }
 
-
-
-bool TarHandler::WriteBZipStream(uint8 *pData, int size)
+//Stops the whole extraction.  Returns false so callers can "return RejectArchive(...)".
+bool TarHandler::RejectArchive(const char *pReason)
 {
-	
+	LogMsg("TarHandler: Refusing this archive: %s", pReason);
+	OnBZIPError(BZ_DATA_ERROR);
+	return false;
+}
+
+//The checked path of an entry, relative to m_destPath.  False (archive refused) if the name isn't one we'll use.
+bool TarHandler::MakeEntryPath(const string &name, string *pPathOut)
+{
+	string fixedName = name;
+
+	if (m_bForceLowerCaseFileNames)
+	{
+		for (size_t i = 0; i < fixedName.size(); i++)
+		{
+			if (fixedName[i] >= 'A' && fixedName[i] <= 'Z') fixedName[i] = char(fixedName[i] - 'A' + 'a');
+		}
+	}
+
+	if (!TarSafety::MakeRelativePath(fixedName, pPathOut))
+	{
+		return RejectArchive("it has a file name that would write to a sketchy place, we don't trust it");
+	}
+
+	return true;
+}
+
+//Keeps track of the first folder the archive makes in the base, and applies SetLimitOutputToSingleSubDir
+bool TarHandler::NoteTopLevelDir(const string &path, bool bIsDir)
+{
+	const size_t slashPos = path.find('/');
+
+	if (slashPos == string::npos && !bIsDir)
+	{
+		//a file in the base itself
+		if (m_bLimitOutputToSingleSubDir)
+		{
+			return RejectArchive("it writes a file outside of its subdir");
+		}
+		return true;
+	}
+
+	const string topDir = path.substr(0, slashPos);
+
+	if (m_firstDirCreated.empty())
+	{
+		//this is some extra info Dink might want
+		m_firstDirCreated = topDir;
+	}
+	else if (m_bLimitOutputToSingleSubDir && topDir != m_firstDirCreated)
+	{
+		return RejectArchive("it tries to write to more than one subdir.  Weird");
+	}
+
+	return true;
+}
+
+//Called when all the data of the current entry has gone by
+void TarHandler::OnEntryDataDone()
+{
+	if (m_fpOut)
+	{
+		fclose(m_fpOut);
+		m_fpOut = NULL;
+	}
+
+	m_tarState = (m_bytesNeededToReachBlock == 0) ? TAR_STATE_FILLING_HEADER : TAR_STATE_READING_BLANK_PART;
+}
+
+//m_tarHeader holds a complete 512 byte block that sits where a header should be.  Decides what it is and
+//sets up the state for what follows.  Nothing here may touch the disk before the name has been checked.
+bool TarHandler::OnTarHeader()
+{
+	const bool bLastEntryWasEmpty = m_bLastEntryWasEmpty;
+	m_bLastEntryWasEmpty = false;
+
+	if (memcmp(m_tarHeader.magic, "ustar", 5) == 0)
+	{
+		m_bIsUSTARFormat = true;
+	}
+	else
+	{
+		if (m_bIsUSTARFormat)
+		{
+			//Not a header.  Blank blocks, and the junk some DMOD packers leave after the last file, land here: step over it
+			return true;
+		}
+
+		//Probably the older v7 format, which has no magic to check  ( https://github.com/SethRobinson/RTDink/issues/6 )
+
+		if (bLastEntryWasEmpty && m_tarHeader.name[1] == 0)
+		{
+			//Next is a null, so that can't be a filename.  Some v7 packers put a blank block after an empty file
+			return true;
+		}
+	}
+
+	//note:  files can be 0 size, so we can't check by that..
+	if (m_tarHeader.name[0] == 0)
+	{
+		m_tarState = TAR_STATE_FINISHED;
+		return true;
+	}
+
+	unsigned long long entrySize = 0;
+	if (!TarSafety::ParseOctal(m_tarHeader.size, sizeof(m_tarHeader.size), &entrySize))
+	{
+		return RejectArchive("it has a damaged file size");
+	}
+
+	string name = TarSafety::FieldToString(m_tarHeader.name, sizeof(m_tarHeader.name));
+
+	if (memcmp(m_tarHeader.magic, "ustar\0", 6) == 0 && m_tarHeader.prefix[0] != 0)
+	{
+		//the POSIX way of storing a path too long for the name field
+		name = TarSafety::FieldToString(m_tarHeader.prefix, sizeof(m_tarHeader.prefix)) + "/" + name;
+	}
+
+	const char type = m_tarHeader.typeflag;
+	const bool bIsPlainFileType = (type == 0 || type == '0' || type == '7');
+
+	if (type == '5' || (bIsPlainFileType && TarSafety::EndsWithSlash(name)))
+	{
+		//a directory.  It has no data, the next block is another header
+		string path;
+		if (!MakeEntryPath(name, &path)) return false;
+
+		if (!path.empty())
+		{
+			if (!NoteTopLevelDir(path, true)) return false;
+			CreateDirectoryRecursively(m_destPath, path);
+		}
+		return true;
+	}
+
+	if (bIsPlainFileType)
+	{
+		string path;
+		if (!MakeEntryPath(name, &path)) return false;
+
+		if (!path.empty())
+		{
+			if (!NoteTopLevelDir(path, false)) return false;
+
+			const size_t lastSlashPos = path.rfind('/');
+			if (lastSlashPos != string::npos)
+			{
+				CreateDirectoryRecursively(m_destPath, path.substr(0, lastSlashPos));
+			}
+
+			//open the file for writing
+			m_fpOut = fopen((m_destPath + path).c_str(), "wb");
+			if (!m_fpOut)
+			{
+				OnBZIPError(BZ_IO_ERROR);
+				return false;
+			}
+		}
+	}
+	else if (type == 'L' || type == 'K')
+	{
+		//the real name of the next entry is in this one's data.  Carrying on would write that entry under a cut off name
+		return RejectArchive("it uses GNU long file names, which aren't supported");
+	}
+	else
+	{
+		//Links, devices, pax headers and whatever else: we only ever make folders and plain files, so
+		//nothing is created for these.  Its data (if any) is stepped over, m_fpOut stays NULL.
+	}
+
+	m_tarFileOutBytesLeft = entrySize;
+	m_bytesNeededToReachBlock = (C_TAR_BLOCK_SIZE - (int)(entrySize % C_TAR_BLOCK_SIZE)) % C_TAR_BLOCK_SIZE;
+
+	if (entrySize == 0)
+	{
+		//well, 0 byte files are legal
+		m_bLastEntryWasEmpty = true;
+		OnEntryDataDone();
+	}
+	else
+	{
+		m_tarState = TAR_STATE_WRITING_FILE;
+	}
+
+	return true;
+}
+
+//Feeds a piece of the tar stream through.  False means the extraction is over: OnBZIPError was called.
+bool TarHandler::WriteBZipStream(const uint8 *pData, int size)
+{
 	while (size > 0)
 	{
-	
-		int headerSize = sizeof(tar_header);
-
 		switch (m_tarState)
 		{
 		case TAR_STATE_FILLING_HEADER:
 		{
-			int amountToRead = rt_min(size, headerSize - m_tarHeaderBytesRead);
-			memcpy(&m_tarHeader.name[0] + m_tarHeaderBytesRead, pData, amountToRead);
-
-
-			//   wait, we don't want this because it breaks something else?   https://github.com/SethRobinson/RTDink/issues/6
-
-			if (strncmp(m_tarHeader.magic, "ustar", 5) != 0)
-			{
-				if (m_bIsUSTARFormat)
-				{
-					//bad header.  We probably need to push it forward by 512 bytes for some reason
-					pData += 512;
-					size -= 512;
-					continue;
-				}
-				else
-				{
-					//Well, it's it's probably the older v7 format, just do nothing and hope for the best
-				}
-			}
-			else
-			{
-				//LogMsg("Yup, it's  ustar, the newer format");
-				m_bIsUSTARFormat = true;
-			}
+			const int amountToRead = rt_min(size, C_TAR_BLOCK_SIZE - m_tarHeaderBytesRead);
+			memcpy(((char*)&m_tarHeader) + m_tarHeaderBytesRead, pData, amountToRead);
 
 			m_tarHeaderBytesRead += amountToRead;
 			m_totalBytesWritten += amountToRead;
+			pData += amountToRead;
+			size -= amountToRead;
 
-			assert(m_tarHeaderBytesRead <= sizeof(tar_header));
-			if (m_tarHeaderBytesRead == sizeof(tar_header))
+			if (m_tarHeaderBytesRead == C_TAR_BLOCK_SIZE)
 			{
-				m_tarFileOutBytesLeft = oct_to_int(m_tarHeader.size);
-
-				//note:  files can be 0 size, so we can't check by that..
-				if (  m_tarHeader.name[0] == 0)
-				{
-					m_tarState = TAR_STATE_FINISHED;
-					if (m_fpOut)
-					{
-						fclose(m_fpOut);
-						m_fpOut = NULL;
-					}
-					continue;
-				}
-
-				//finished reading header, setup to switch to file writing
+				//got a whole block, never look at one before that
 				m_tarHeaderBytesRead = 0;
-				m_tarState = TAR_STATE_WRITING_FILE;
-				if (m_bForceLowerCaseFileNames)
-				{
-					ToLowerCase(m_tarHeader.name);
-				}
-#ifdef _DEBUG
-				//LogMsg("Creating dir: %s : %s", m_destPath.c_str(), GetPathFromString(m_tarHeader.name).c_str());
-#endif
-				CreateDirectoryRecursively(m_destPath, GetPathFromString(m_tarHeader.name));
-
-				//this is some extra info Dink might want
-				if (m_firstDirCreated.empty())
-				{
-					m_firstDirCreated = m_tarHeader.name;
-
-					//isolate just the first directory
-
-
-					for (unsigned int i = 0; i < m_firstDirCreated.length(); i++)
-					{
-						if (m_firstDirCreated[i] == '/' || m_firstDirCreated[i] == '\\')
-						{
-							if (m_firstDirCreated[i + 1] != 0)
-							{
-								//well, this must be the cutoff point
-								m_firstDirCreated = m_firstDirCreated.substr(0, i);
-							}
-							break;
-						}
-
-						if (i == m_firstDirCreated.length() - 1)
-						{
-							//couldn't find it. ignore this file, they shouldn't be writing in the base.
-							m_firstDirCreated.clear();
-						}
-					}
-				}
-
-
-				string slashFixed = m_tarHeader.name;
-				StringReplace("\\\\", "/", slashFixed);
-				StringReplace("\\", "/", slashFixed);
-
-				if (m_bLimitOutputToSingleSubDir && !m_firstDirCreated.empty())
-				{
-					//require that this file also goes into m_firstDirCreated
-					string expectedStart = m_firstDirCreated + "/";
-					if (expectedStart.length() > strlen(m_tarHeader.name)
-						|| string(m_tarHeader.name).substr(0, expectedStart.length()) != expectedStart)
-					{
-						LogMsg("This archive tries to write to more than one subdir.  Weird");
-						return false;
-					}
-				}
-
-				if (IsInString(slashFixed, "/..") || IsInString(slashFixed, "../") || slashFixed[0] == '/')
-				{
-					LogMsg("This archive may be trying to write to a sketchy place, we don't trust it. If anyone actually needs this, we could add an option to allow it...");
-					return false;
-				}
-
-				
-				if (m_tarHeader.typeflag == '5')
-				{
-					//this is a directory, so we don't need to write it
-					m_tarState = TAR_STATE_FILLING_HEADER;
-					pData += amountToRead;
-					size -= amountToRead;
-					continue;
-				}
-				
-
-				//open the file for writing
-				m_fpOut = fopen((m_destPath + m_tarHeader.name).c_str(), "wb");
-				if (!m_fpOut)
-				{
-					OnBZIPError(BZ_IO_ERROR);
-					return true;
-				}
-
-				pData += amountToRead;
-				size -= amountToRead;
-				continue;
-
+				if (!OnTarHeader()) return false;
 			}
 		}
 		break;
 
 		case TAR_STATE_WRITING_FILE:
 		{
-			assert(m_fpOut);
+			int amountToRead = size;
+			if ((unsigned long long)amountToRead > m_tarFileOutBytesLeft) amountToRead = (int)m_tarFileOutBytesLeft;
 
-			int amountToRead = rt_min(size, m_tarFileOutBytesLeft);
+			if (m_fpOut && amountToRead > 0)
+			{
+				if (fwrite(pData, 1, amountToRead, m_fpOut) != (size_t)amountToRead)
+				{
+					OnBZIPError(BZ_IO_ERROR);
+					return false;
+				}
+			}
 
-			//well, 0 byte files are legal so I guess we don't need to freak and assert here
-			//assert(amountToRead != 0);
-
-			int bytesRead = (int)fwrite(pData, 1, amountToRead, m_fpOut);
 			m_totalBytesWritten += amountToRead;
-
-			if (bytesRead != amountToRead)
-			{
-#ifdef _DEBUG
-			//	LogMsg("IO error, bytesRead: %d, amountToRead: %d", bytesRead, amountToRead);
-#endif
-				OnBZIPError(BZ_IO_ERROR);
-				return true;
-			}
-
 			m_tarFileOutBytesLeft -= amountToRead;
+			pData += amountToRead;
+			size -= amountToRead;
 
-			if (m_tarFileOutBytesLeft <= 0)
+			if (m_tarFileOutBytesLeft == 0)
 			{
-				fclose(m_fpOut);
-				m_fpOut = NULL;
-
 				//DONE WITH THIS FILE
-#ifdef _DEBUG
-		//		auto checksum = GetHashOfFile(m_destPath + m_tarHeader.name, false);
-		//		LogMsg("Finished with file %s, checksum %u", m_tarHeader.name, checksum);
-#endif
-
-
-				m_bytesNeededToReachBlock = headerSize - (m_totalBytesWritten % headerSize);
-
-
-				tar_header* pHeader = (tar_header*)pData;
-
-				if (amountToRead == 0 && m_bytesNeededToReachBlock == 512 && pData[1] == 0)
-					//	if (amountToRead == 0)
-				{
-					//Next is a null, so that can't be a filename.  For some reason it's making us pad 512 bytes to get to the next header even though it could possibly start right now
-					pData += 512;
-				}
-
-
-				if (m_bytesNeededToReachBlock == 0 || m_bytesNeededToReachBlock == 512)
-				{
-					m_tarState = TAR_STATE_FILLING_HEADER;
-				}
-				else
-				{
-					m_tarState = TAR_STATE_READING_BLANK_PART;
-				}
-
-				pData += amountToRead;
-				size -= amountToRead;
-				continue;
-
+				OnEntryDataDone();
 			}
-
-			return true;
-			break;
-
 		}
+		break;
 
-	
 		case TAR_STATE_READING_BLANK_PART:
 		{
-
-			int amountToRead = rt_min(size, m_bytesNeededToReachBlock);
+			const int amountToRead = rt_min(size, m_bytesNeededToReachBlock);
 			m_totalBytesWritten += amountToRead;
 
 			m_bytesNeededToReachBlock -= amountToRead;
 			if (m_bytesNeededToReachBlock == 0) m_tarState = TAR_STATE_FILLING_HEADER;
 			pData += amountToRead;
 			size -= amountToRead;
-			continue;
 		}
-
 		break;
 
 		case TAR_STATE_FINISHED:
-			assert(size != 0);
-
-			m_totalBytesWritten += size;
-
-			return true;
-
-			break;
-
 		default:
-			assert(!"Error");
-			break;
-
+			//whatever comes after the end of the archive is ignored
+			m_totalBytesWritten += size;
+			return true;
 		}
 	}
+
 	return true; //success
 }
 
-
-bool TarHandler::uncompressStream ( FILE *zStream)
+//Decompresses the next piece and untars it.  True means call again; false means it finished or failed, GetState() says which.
+bool TarHandler::uncompressStream()
 {
-		if (!m_bzf)
-		{
-			if (!m_pBzipBuffer)
-			{
-				m_pBzipBuffer = new uint8[C_BZIP_BUFFER_SIZE];
-				if (!m_pBzipBuffer)
-				{
-					OnBZIPError(BZ_MEM_ERROR);
-					return false;
-				}
-			}
-			
-			if (!zStream)
-			{
-				OnBZIPError(BZ_IO_ERROR);
-				return false;
-			}
-			if (ferror(zStream)) goto errhandler_io;
-
-			m_bzf = BZ2_bzReadOpen (&m_bzerr, zStream, 0, (int)true, m_bzipReservedBuffer, m_bzipnUnused);
-			if (m_bzf == NULL || m_bzerr != BZ_OK)
-			{
-				LogMsg("Got an error %d", m_bzerr);
-				goto errhandler;
-			}
-			
-			m_streamNo++;
-		}
-
-		//LogMsg("Doing BZ2_bzRead..");
-			m_nread = BZ2_bzRead ( &m_bzerr, m_bzf, m_pBzipBuffer, C_BZIP_BUFFER_SIZE );
-#ifdef _DEBUG
-			//LogMsg("Read %d bytes.  Result: %d", m_nread, m_bzerr);
-#endif
-			
-			if (m_bzerr == BZ_DATA_ERROR_MAGIC) goto trycat;
-			if ((m_bzerr == BZ_OK || m_bzerr == BZ_STREAM_END) && m_nread > 0)
-			{
-				//LogMsg("Launching another level of WriteBZipStream");
-				if (!WriteBZipStream(m_pBzipBuffer, m_nread)) goto errhandler_io;
-			}
-	
-		if (m_bzerr == BZ_OK) return true; //no error yet, completed this cycle
-
-		if (m_bzerr != BZ_STREAM_END) goto errhandler;
-
-		BZ2_bzReadGetUnused ( &m_bzerr, m_bzf, &m_bzipunusedTmpV, &m_bzipnUnused );
-		if (m_bzerr != BZ_OK) panic ( "decompress:bzReadGetUnused" );
-
-		m_bzipunusedTmp = (uint8*)m_bzipunusedTmpV;
-		for (m_i = 0; m_i < m_bzipnUnused; m_i++) m_bzipReservedBuffer[m_i] = m_bzipunusedTmp[m_i];
-
-		BZ2_bzReadClose ( &m_bzerr, m_bzf );
-		if (m_bzerr != BZ_OK) panic ( "decompress:bzReadGetUnused" );
-
-		//if (m_bzipnUnused == 0 && myfeof(zStream)) break;
-	
-	m_state = STATE_DONE;
-	if (ferror(zStream)) goto errhandler_io;
-
-	m_ret = fclose ( zStream );
-	m_fp = NULL; //zstream is actually m_fp that we passed in.. yeah, ugly.
-	if (m_ret == EOF) goto errhandler_io;
-
-	return true;
-
-trycat: 
-	
-errhandler:
-	BZ2_bzReadClose ( &m_bzerr_dummy, m_bzf );
-	switch (m_bzerr) 
+	if (!m_fp)
 	{
-	  case BZ_CONFIG_ERROR:
-		  OnBZIPError(m_bzerr); break;
-	  case BZ_IO_ERROR:
-errhandler_io:
-		  OnBZIPError(BZ_IO_ERROR); break;
-	  case BZ_DATA_ERROR:
-		  OnBZIPError(m_bzerr);
-	  case BZ_MEM_ERROR:
-		  OnBZIPError(m_bzerr);
-	  case BZ_UNEXPECTED_EOF:
-		  OnBZIPError(m_bzerr);
-	  case BZ_DATA_ERROR_MAGIC:
-		  if (zStream != stdin) fclose(zStream);
-		  if (m_streamNo == 1) 
-		  {
-			  return false;
-		  } else 
-		  {
-			  return true;       
-		  }
-	  default:
-		  panic ( "decompress:unexpected error" );
+		OnBZIPError(BZ_IO_ERROR);
+		return false;
 	}
 
-	panic ( "decompress:end" );
-	return true; /*notreached*/
+	if (!m_bzf)
+	{
+		if (!m_pBzipBuffer)
+		{
+			m_pBzipBuffer = new uint8[C_BZIP_BUFFER_SIZE];
+		}
+
+		if (ferror(m_fp))
+		{
+			OnBZIPError(BZ_IO_ERROR);
+			return false;
+		}
+
+		m_bzf = BZ2_bzReadOpen(&m_bzerr, m_fp, 0, (int)true, NULL, 0);
+		if (m_bzf == NULL || m_bzerr != BZ_OK)
+		{
+			LogMsg("Got an error %d", m_bzerr);
+			OnBZIPError((m_bzerr != BZ_OK) ? m_bzerr : BZ_IO_ERROR);
+			return false;
+		}
+	}
+
+	m_nread = BZ2_bzRead(&m_bzerr, m_bzf, m_pBzipBuffer, C_BZIP_BUFFER_SIZE);
+
+	if (m_bzerr != BZ_OK && m_bzerr != BZ_STREAM_END)
+	{
+		//not a bzip2 file, damaged, cut short...
+		OnBZIPError(m_bzerr);
+		return false;
+	}
+
+	if (m_nread > 0)
+	{
+		if (!WriteBZipStream(m_pBzipBuffer, m_nread)) return false;
+	}
+
+	if (m_bzerr == BZ_OK) return true; //no error yet, completed this cycle
+
+	//BZ_STREAM_END, that was all of it
+
+	if (m_bLimitOutputToSingleSubDir && m_firstDirCreated.empty())
+	{
+		return RejectArchive("there is no subdir in it");
+	}
+
+	const bool bReadError = ferror(m_fp) != 0;
+	CloseStreams();
+
+	if (bReadError)
+	{
+		OnBZIPError(BZ_IO_ERROR);
+		return false;
+	}
+
+	m_state = STATE_DONE;
+	return false;
 }
 
 
 bool TarHandler::OpenFile( const string &fName, const string &destPath )
 {
 	Kill();
+	m_firstDirCreated.clear();
 
 	if (destPath.length() > 0 && destPath[destPath.length() - 1] != '/' && destPath[destPath.length() - 1] != '\\')
 	{
@@ -442,24 +429,17 @@ bool TarHandler::OpenFile( const string &fName, const string &destPath )
 		m_destPath = destPath;
 	}
 
-	int headerSize = sizeof(tar_header);
-
-#ifdef _DEBUG
-	int fileSize = GetFileSize(fName.c_str());
-	//LogMsg("File is %s, has a size of %d, writing to %s", fName.c_str(), fileSize, destPath.c_str());
-#endif
 	m_fp = fopen(fName.c_str(), "rb");
-	
+
 	if (!m_fp)
 	{
 		LogMsg("TarHandler::OpenFile: Couldn't find file %s", fName.c_str());
+		OnBZIPError(BZ_IO_ERROR);
+		return false;
 	}
-	m_fpOut = NULL;
-	m_bzf = NULL;
-	m_bzipnUnused = 0;
-	m_streamNo = 0;
+
 	m_state = STATE_BZIPPING;
-	return (m_fp != 0);
+	return true;
 }
 
 bool TarHandler::ProcessChunk()
@@ -467,14 +447,11 @@ bool TarHandler::ProcessChunk()
 	switch (m_state)
 	{
 	case STATE_BZIPPING:
-		return uncompressStream ( m_fp);
-		break;
+		return uncompressStream();
 
 	default:
 		return false; //done I guess
 	}
-
-	return true; //still processing
 }
 
 void TarHandler::SetLimitOutputToSingleSubDir(bool bLimitIt)
