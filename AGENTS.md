@@ -265,6 +265,23 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   two-argument form trusts the header and is only for data built into the app.
   RTDink's `-autotest` has a `PACKED_DECODE` check for it.
 
+- zlib (`shared/util/zlib/`, version 1.4 since December 2026, was 1.2.3):
+  `shared/util/zlib/PROTON_README.txt` has the source, which files are kept
+  and the upgrade steps. Non-obvious: Windows apps link DLLs built from that
+  folder by `shared\win\zlib\BuildZlibDlls.bat` (x64 `zlibwapi.dll`, x86
+  `zlib1.dll`, static CRT), and exes import `zlibwapi.dll` by ORDINAL, so
+  `shared\win\zlib\zlibwapi.def` must never be renumbered (new functions go
+  at the end). The script also refreshes `shared\win\include\zlib.h` and
+  `zconf.h` and the DLL copies in the tracked apps' `bin` folders (a DLL in
+  use by a running app can't be replaced); an app outside the repo gets the
+  new DLL by copying it from `shared\win\lib\64`. HTML5 builds compile the
+  source and pass `-DZ_HAVE_UNISTD_H` for the `gz*.c` files (zlib includes
+  unistd.h only when told it exists); `gzio.c` is an empty Proton placeholder
+  for old build lists. `shared/util/unzip` is still MiniZip 1.01h with Proton
+  additions (`unzGetRawFilePos`, and `z_crc_t` for the CRC table in `crypt.h`,
+  without which Emscripten's clang refuses it); the newer minizip in
+  `zlib/contrib/minizip` is only compiled into `zlibwapi.dll`.
+
 ## Conventions for new app projects
 
 - Name the Windows project folder `windows_vs` (no Visual Studio year).
@@ -316,6 +333,12 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   -Background` really sends the app to the home screen and back (EGL context
   loss). Run `-Resize` after touching anything that owns GL objects (Surface,
   RTFont, ShaderPipeline/RTShader, render targets, app-level textures).
+- The harness force-stops every process running from `<RepoRoot>\*\bin\*`
+  when it starts, whatever `-App` is given (it clears crashed leftovers). When
+  someone else (another AI session, Seth) may be running an app from the
+  tree, spell the root with a `\.\` in it, e.g.
+  `-RepoRoot 'C:\src\.\proton'`: the apps still resolve, the kill pattern
+  matches nothing.
 - Agent-shell gotcha: run the harness from PowerShell, not Git Bash. From the
   Bash tool, `cmd /c` gets MSYS path-mangled into `C:\` (the html5 .bats and
   gradlew silently never run), and GNU tar/scp read `C:\...` as host:file.

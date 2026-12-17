@@ -94,7 +94,8 @@ set PARTICLE_SRC=%PPATH%/L_Defination.cpp %PPATH%/L_DroppingEffect.cpp %PPATH%/L
 
 
 REM **************************************** ZLIB SOURCE CODE FILES
-set ZLIB_SRC=%ZLIBPATH%/deflate.c %ZLIBPATH%/gzio.c %ZLIBPATH%/infback.c %ZLIBPATH%/inffast.c %ZLIBPATH%/inflate.c %ZLIBPATH%/inftrees.c %ZLIBPATH%/trees.c %ZLIBPATH%/uncompr.c %ZLIBPATH%/zutil.c %ZLIBPATH%/adler32.c %ZLIBPATH%/compress.c %ZLIBPATH%/crc32.c
+REM The gz*.c files need unistd.h, and zlib only includes it when told it exists: that is -DZ_HAVE_UNISTD_H in CUSTOM_FLAGS
+set ZLIB_SRC=%ZLIBPATH%/deflate.c %ZLIBPATH%/gzlib.c %ZLIBPATH%/gzread.c %ZLIBPATH%/gzwrite.c %ZLIBPATH%/gzclose.c %ZLIBPATH%/infback.c %ZLIBPATH%/inffast.c %ZLIBPATH%/inflate.c %ZLIBPATH%/inftrees.c %ZLIBPATH%/trees.c %ZLIBPATH%/uncompr.c %ZLIBPATH%/zutil.c %ZLIBPATH%/adler32.c %ZLIBPATH%/compress.c %ZLIBPATH%/crc32.c
 
 REM **************************************** APP SOURCE CODE FILES
 set APP_SRC=%APP%\main.cpp %APP%\App.cpp
@@ -105,7 +106,7 @@ REM **************************************** END SOURCE
 :Modernized for Emscripten 6 (Aug 2026): this is a pure console build (no GL
 :sources are compiled), so the old C_GL_MODE + LEGACY_GL_EMULATION flags were
 :removed as vestigial rather than flipped to the shader pipeline.
-SET CUSTOM_FLAGS= -DHAS_SOCKLEN_T -DBOOST_ALL_NO_LIB -DPLATFORM_HTML5 -DRT_USE_SDL_AUDIO -DRT_JPG_SUPPORT -Wno-switch -s WASM=1 -s TOTAL_MEMORY=16MB -Wno-c++11-compat-deprecated-writable-strings -Wno-shift-negative-value -Wno-deprecated-builtins -Wno-deprecated-non-prototype -s ALLOW_MEMORY_GROWTH=1 -DC_NO_ZLIB -D_CONSOLE
+SET CUSTOM_FLAGS= -DZ_HAVE_UNISTD_H -DHAS_SOCKLEN_T -DBOOST_ALL_NO_LIB -DPLATFORM_HTML5 -DRT_USE_SDL_AUDIO -DRT_JPG_SUPPORT -Wno-switch -s WASM=1 -s TOTAL_MEMORY=16MB -Wno-c++11-compat-deprecated-writable-strings -Wno-shift-negative-value -Wno-deprecated-builtins -Wno-deprecated-non-prototype -s ALLOW_MEMORY_GROWTH=1 -DC_NO_ZLIB -D_CONSOLE
 
 :unused:   -s FULL_ES2=1 --emrun
 

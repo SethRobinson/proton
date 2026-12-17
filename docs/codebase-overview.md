@@ -90,7 +90,7 @@ Last updated: Aug 2026.
 | `FileSystem/` | Virtual filesystem: mount disk paths or zips, streaming readers | `FileManager.h` (the router; `GetFileManager()`), `FileSystemZip.h`, `StreamingInstance*.h` |
 | `Math/` | Only `rtRect`, `rtPlane`, `WeightRand`; vectors/matrices are ClanLib (`CL_Vec2f`, `CL_Mat4f`) from `ClanLib-2.0/` | `rtRect.h` |
 | `Gamepad/` | Gamepad abstraction, provider/device pair per backend | `GamepadManager.h`; providers: XInput, DirectX, SDL2, iOS/GCController, Moga, iCade |
-| `util/` | Grab bag: `Variant.h`, `MiscUtils.h`, `MathUtils.h`, `RenderUtils.h` (draw helpers), `GLESUtils.h`, `ResourceUtils.h`, `TextScanner.h`, `CRandom.h`, `Profile.h`, `RTFileFormat.h` (.rttex header) | plus vendored `boost/`, `cJSON`, `rapidxml/`, `zlib/`, `bzip2/`, `unzip/`, `archive/` (tar.bz2 reader `TarHandler` + its input checks `TarSafety.h`; test in `tests/archive_safety.cpp`), `QR-Code-generator/` |
+| `util/` | Grab bag: `Variant.h`, `MiscUtils.h`, `MathUtils.h`, `RenderUtils.h` (draw helpers), `GLESUtils.h`, `ResourceUtils.h`, `TextScanner.h`, `CRandom.h`, `Profile.h`, `RTFileFormat.h` (.rttex header) | plus vendored `boost/`, `cJSON`, `rapidxml/`, `zlib/` (1.4; its `PROTON_README.txt` covers upgrades and the Windows DLLs that `win/zlib/BuildZlibDlls.bat` builds from it), `bzip2/`, `unzip/`, `archive/` (tar.bz2 reader `TarHandler` + its input checks `TarSafety.h`; test in `tests/archive_safety.cpp`), `QR-Code-generator/` |
 | `testfw/` | In-app test framework | `ProtonTester.h`, `ProtonTesterGUI.h` |
 | `Ad/` | Ad provider abstraction | `AdProvider.h`, ChartBoost/Flurry impls |
 | `Arduboy/` | Arduino/Arduboy API emulation layer used by ArduboySim | `Arduboy.h` |
