@@ -299,23 +299,6 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   without which Emscripten's clang refuses it); the newer minizip in
   `zlib/contrib/minizip` is only compiled into `zlibwapi.dll`.
 
-## Conventions for new app projects
-
-- Name the Windows project folder `windows_vs` (no Visual Studio year).
-  The `windows_vs2017` folders in older apps predate this; RTShader is the
-  pattern to copy for new projects.
-
-## Renderer regression tests (tests/)
-
-- Test-app policy (per Seth, Aug 2026): only use apps tracked in the proton
-  repo (RTBareBones, RTShader, RTSimpleApp, RTLooneyLadders, ArduboySim,
-  RTConsole, RTPack) plus RTDink, RTDScroll, and RTMindWall for testing. Do not use the
-  other app folders that may exist locally (RTGameShow, Amigo, RTWhisperApp,
-  BlipArcade, RTSocketCity, RTLibretroTest...). BlipArcade was removed from
-  the suite under this policy; it was the only app exercising app-level raw
-  client-side vertex arrays and clip planes, so that coverage now rests on
-  the engine paths only.
-
 - libcurl on Windows x64 (`shared/win/lib/x64/`, headers in
   `shared/win/include/curl`; 8.24.0 since December 2026, was 7.67.0 with
   OpenSSL 1.1.1b): `shared/win/lib/x64/LIBCURL_README.txt` has the source,
@@ -334,6 +317,23 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   platforms don't use these files: Linux links the system libcurl, Android
   the static libs under `shared/android/optional_src/libs` (untracked), iOS
   an xcframework on the Mac.
+
+## Conventions for new app projects
+
+- Name the Windows project folder `windows_vs` (no Visual Studio year).
+  The `windows_vs2017` folders in older apps predate this; RTShader is the
+  pattern to copy for new projects.
+
+## Renderer regression tests (tests/)
+
+- Test-app policy (per Seth, Aug 2026): only use apps tracked in the proton
+  repo (RTBareBones, RTShader, RTSimpleApp, RTLooneyLadders, ArduboySim,
+  RTConsole, RTPack) plus RTDink, RTDScroll, and RTMindWall for testing. Do not use the
+  other app folders that may exist locally (RTGameShow, Amigo, RTWhisperApp,
+  BlipArcade, RTSocketCity, RTLibretroTest...). BlipArcade was removed from
+  the suite under this policy; it was the only app exercising app-level raw
+  client-side vertex arrays and clip planes, so that coverage now rests on
+  the engine paths only.
 
 - `tests/harness.ps1` captures golden screenshots of the example apps and
   diffs them after renderer changes; read `tests/README.md` before touching
