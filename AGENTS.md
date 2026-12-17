@@ -225,8 +225,8 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   HTTPS beside the socket backend (Sep 2026): `Network/NetHTTPCurl.h/.cpp`,
   a separate libcurl-multi class (custom headers, a raw body, timeouts, the
   status) polled from Update, compiled only by an app that links
-  `shared/win/lib/x64/libcurl.dll.a` and ships `libcurl-x64.dll`,
-  `libssl-1_1-x64.dll`, `libcrypto-1_1-x64.dll` and `curl-ca-bundle.crt`
+  `shared/win/lib/x64/libcurl.dll.a` and ships `libcurl-x64.dll` and
+  `curl-ca-bundle.crt` (see the libcurl entry below)
   next to its exe (RTGameBot's viewer count is the example; `docs/ai-llm.md`
   "Limits"). `NetHTTP` and its stream mode are untouched; never
   `CURLOPT_VERBOSE` there (it prints the Authorization header).
@@ -298,6 +298,25 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   the suite under this policy; it was the only app exercising app-level raw
   client-side vertex arrays and clip planes, so that coverage now rests on
   the engine paths only.
+
+- libcurl on Windows x64 (`shared/win/lib/x64/`, headers in
+  `shared/win/include/curl`; 8.24.0 since December 2026, was 7.67.0 with
+  OpenSSL 1.1.1b): `shared/win/lib/x64/LIBCURL_README.txt` has the source,
+  the hashes and the update steps. It is the official curl-for-win binary,
+  not built here: ONE DLL, `libcurl-x64.dll`, with LibreSSL and the rest
+  linked in, so `libssl-1_1-x64.dll` and `libcrypto-1_1-x64.dll` are gone
+  and an app ships `libcurl-x64.dll`, `curl-ca-bundle.crt` (not built into
+  the DLL; the engine passes it as `CURLOPT_CAINFO`) and
+  `LICENSE.libcurl.txt`. MSVC links `libcurl.dll.a` as it is. The DLL needs
+  the Universal CRT (Windows 10 and later have it). Non-obvious: files copied
+  out of the zip keep its dates, so MSBuild doesn't recompile or relink until
+  their modified time is set to now. App bin folders are not tracked, so each
+  app's copies are updated by hand; the apps outside the repo (RTDScroll,
+  RTMindWall, RTGameBot, UGT, Amigo and others) had the 7.67 set in December
+  2026 and keep working with either DLL, since imports are by name. The other
+  platforms don't use these files: Linux links the system libcurl, Android
+  the static libs under `shared/android/optional_src/libs` (untracked), iOS
+  an xcframework on the Mac.
 
 - `tests/harness.ps1` captures golden screenshots of the example apps and
   diffs them after renderer changes; read `tests/README.md` before touching

@@ -136,8 +136,10 @@ parser on canned bodies in 1-byte, 7-byte and whole pieces.
   the main thread; `GlobalInit` (called by `Start`) logs the library version
   and whether it resolves names on its own thread (AsynchDNS: the Windows
   DLL in `shared/win/lib/x64` does). The app links `libcurl.dll.a` and
-  ships `libcurl-x64.dll`, `libssl-1_1-x64.dll`, `libcrypto-1_1-x64.dll`
-  and `curl-ca-bundle.crt` next to its exe, and calls `GlobalShutdown` from
+  ships `libcurl-x64.dll` and `curl-ca-bundle.crt` next to its exe (the
+  DLL is libcurl 8.24 with LibreSSL linked in since December 2026, so the
+  two OpenSSL 1.1 DLLs of older setups are gone, see
+  `shared/win/lib/x64/LIBCURL_README.txt`), and calls `GlobalShutdown` from
   its Kill. RTGameBot's Twitch viewer count (its docs/twitch.md "The viewer
   count") is the example; never set `CURLOPT_VERBOSE` (it prints the
   Authorization header).

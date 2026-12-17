@@ -31,9 +31,10 @@
  * lives in it), the libcurl headers on the include path
  * (shared/win/include/curl on Windows) and libcurl linked: on Windows
  * shared/win/lib/x64/libcurl.dll.a (an import library MSVC links as it is)
- * with libcurl-x64.dll, libssl-1_1-x64.dll, libcrypto-1_1-x64.dll and
- * curl-ca-bundle.crt copied next to the exe (the bundle path is relative to
- * the working directory; SetCABundle for another place). NEVER set
+ * with libcurl-x64.dll and curl-ca-bundle.crt copied next to the exe (the
+ * DLL has its TLS library linked in since libcurl 8.24, December 2026: no
+ * OpenSSL DLLs; the bundle path is relative to the working directory,
+ * SetCABundle for another place). NEVER set
  * CURLOPT_VERBOSE here: it would print every Authorization header to the log.
  * curl_global_init is not thread-safe, so Start (which calls GlobalInit) is
  * for the main thread only; an app calls GlobalShutdown from its Kill, after
