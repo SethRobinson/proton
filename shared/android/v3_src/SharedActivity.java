@@ -213,11 +213,55 @@ import android.view.ViewTreeObserver;
     }
 
 	@Override
-	public void onBackPressed() 
+	public void onBackPressed()
 {
 
         super.onBackPressed();
 }
+
+	//Android 16 doesn't send KEYCODE_BACK (or call onBackPressed) to an app that targets API 36 or
+	//later: back arrives through an OnBackInvokedCallback instead, so register one that sends the
+	//same VIRTUAL_KEY_BACK down+up the key handlers send.  Older targets, and Android 13-15
+	//without android:enableOnBackInvokedCallback="true" in the manifest, ignore the callback and
+	//keep getting KEYCODE_BACK, so back never arrives twice.  Reflection, because apps still
+	//compile against SDKs older than 33, which don't have these classes.
+	Object m_backInvokedCallback;
+
+	void RegisterBackInvokedCallback()
+	{
+		if (Build.VERSION.SDK_INT < 33 || m_backInvokedCallback != null) return;
+		try
+		{
+			final Class<?> callbackClass = Class.forName("android.window.OnBackInvokedCallback");
+			final Object callback = java.lang.reflect.Proxy.newProxyInstance(callbackClass.getClassLoader(),
+				new Class<?>[] { callbackClass },
+				new java.lang.reflect.InvocationHandler()
+				{
+					public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args)
+					{
+						String name = method.getName();
+						if (name.equals("onBackInvoked"))
+						{
+							nativeOnKey(1, VIRTUAL_KEY_BACK, 0); //1 means keydown
+							nativeOnKey(0, VIRTUAL_KEY_BACK, 0); //0 means keyup
+							return null;
+						}
+						//the dispatcher keeps callbacks in collections, so these need real answers
+						if (name.equals("hashCode")) return System.identityHashCode(proxy);
+						if (name.equals("equals")) return args != null && args.length == 1 && proxy == args[0];
+						if (name.equals("toString")) return "ProtonBackInvokedCallback";
+						return null;
+					}
+				});
+			Object dispatcher = getClass().getMethod("getOnBackInvokedDispatcher").invoke(this);
+			dispatcher.getClass().getMethod("registerOnBackInvokedCallback", int.class, callbackClass)
+				.invoke(dispatcher, 0, callback); //0 is OnBackInvokedDispatcher.PRIORITY_DEFAULT
+			m_backInvokedCallback = callback;
+		} catch (Throwable t)
+		{
+			Log.d(PackageName, "Couldn't register the back callback: " + t);
+		}
+	}
 
     void alert(String message)
      {
@@ -305,8 +349,9 @@ import android.view.ViewTreeObserver;
         mGLView = new AppGLSurfaceView(this, this);
     	
 		setContentView(mGLView);
-	  
+
 		HideStatusBar();
+		RegisterBackInvokedCallback();
 
 	  //if (apiVersion > 15) //use new input system because Google sucks.  Using on all not just newer now
 	  {

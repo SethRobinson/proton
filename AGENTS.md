@@ -352,6 +352,17 @@ Scope policy: this file holds cross-cutting rules, workflows, and gotchas that m
   java copies from `shared/android/v3_src/`, so edit the v3_src templates,
   never the per-app copies. Gradle needs JAVA_HOME set to a JDK 17 (the local
   path is machine-specific, see agents_local.md).
+- Android Back (December 2026): an app that targets API 36 gets no
+  `KEYCODE_BACK` on Android 16, so `SharedActivity` (v3_src) also registers
+  an `OnBackInvokedCallback` that sends the same `VIRTUAL_KEY_BACK`
+  down+up. Apps targeting less, and Android 13-15 without
+  `android:enableOnBackInvokedCallback="true"`, ignore the callback, so Back
+  never arrives twice. It goes through reflection because several apps
+  (RTDScroll, Amigo...) still compile against SDK 32, which lacks the
+  classes; keep it that way. An app moving to API 36 should also add
+  `android:appCategory="game"` to its manifest if it locks the orientation
+  (Android 16 ignores the lock on large screens otherwise). RTDink's
+  AGENTS.md has how it was tested.
 - Android surface size: `SharedActivity.HideStatusBar()` (v3_src) hides the
   bars the sticky/lay-out-behind way (WindowInsetsController on API 30+,
   IMMERSIVE_STICKY flags below) and is re-applied in `onWindowFocusChanged`
